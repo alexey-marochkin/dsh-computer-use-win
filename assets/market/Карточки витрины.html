@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- Русская адаптация market.html. Параметр ?slide=1…6 выбирает карточку 750 × 500 CSS-пикселей. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Карточки витрины — dsh-computer-use-win</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font: 20px/1.3 'Segoe UI', Arial, sans-serif; color: #f1f5ff; background: #162d6c; }
+  .card { display: none; width: 750px; height: 500px; padding: 34px 42px 26px; flex-direction: column;
+    background: radial-gradient(ellipse at 87% 9%, #314988, transparent 63%), linear-gradient(145deg, #121e45, #163477); }
+  .card.active { display: flex; }
+  .eyebrow, footer { display: flex; align-items: center; justify-content: space-between; }
+  .eyebrow { font-size: 19px; font-weight: 600; color: #c2d3ff; }
+  .eyebrow span { color: #e4cfff; }
+  h1 { margin: 15px 0 9px; font-size: 54px; line-height: 1.02; letter-spacing: -1.6px; }
+  p { margin: 0; }
+  .intro { max-width: 645px; font-size: 25px; line-height: 1.24; color: #dce6ff; }
+  .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 14px; margin-top: auto; margin-bottom: 20px; }
+  .tile { min-width: 0; background: #f0f4ff; color: #13244f; border-radius: 14px; padding: 14px 16px 15px; }
+  .tile b { display: block; margin-bottom: 3px; font-size: 26px; line-height: 1.12; }
+  .tile p { font-size: 20px; line-height: 1.23; color: #334775; }
+  .tile svg { display: block; margin-bottom: 7px; width: 34px; height: 34px; fill: none; stroke: #305ac0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .tile .number { display: block; margin-bottom: 4px; color: #3158b8; font-size: 23px; font-weight: 700; }
+  .browser .tile b, .stop .tile b { font-size: 24px; }
+  .settings .tiles { grid-template-columns: 1fr 1fr; grid-auto-flow: row; gap: 9px 14px; }
+  .settings .tile { padding: 9px 14px; font-size: 23px; font-weight: 650; }
+  footer { border-top: 1px solid #839ad1; padding-top: 10px; color: #e7eeff; font-size: 23px; font-weight: 600; gap: 14px; }
+  footer span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  svg.symbols { position: absolute; width: 0; height: 0; }
+</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="window" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="20" rx="3"/><path d="M3 11h26m-21-3h.01m4 0h.01"/></symbol>
+  <symbol id="screen" viewBox="0 0 32 32"><rect x="3" y="4" width="26" height="19" rx="3"/><path d="M16 23v5m-6 0h12"/></symbol>
+  <symbol id="cursor" viewBox="0 0 32 32"><path d="M7 4v22l6-6 4 8 4-2-4-8h8z"/></symbol>
+  <symbol id="mark" viewBox="0 0 32 32"><rect x="4" y="6" width="24" height="20" rx="3"/><path d="m11 16 3 3 7-7"/></symbol>
+  <symbol id="shield" viewBox="0 0 32 32"><path d="m16 3 11 4v8c0 6-6 11-11 14C11 26 5 21 5 15V7zM16 10v7m0 5h.01"/></symbol>
+  <symbol id="stop" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13"/><rect x="11" y="11" width="10" height="10" rx="1"/></symbol>
+  <symbol id="list" viewBox="0 0 32 32"><path d="M12 8h15m-15 8h15m-15 8h15M5 8h.01M5 16h.01M5 24h.01"/></symbol>
+  <symbol id="image" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="3"/><circle cx="11" cy="12" r="2"/><path d="m4 24 8-7 5 4 5-6 6 6"/></symbol>
+  <symbol id="chat" viewBox="0 0 32 32"><path d="M27 5H5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h5v5l6-5h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zM8 12h16m-16 6h10"/></symbol>
+</svg>
+
+<section class="card" data-slide="1">
+  <div class="eyebrow">DSH · Управление Windows <span>Возможности</span></div>
+  <h1>Агент DSH работает<br>в Windows</h1>
+  <p class="intro">Опишите задачу: агент прочитает интерфейс, нажмёт нужные кнопки и заполнит поля.</p>
+  <div class="tiles">
+    <div class="tile"><svg aria-hidden="true"><use href="#window"/></svg><b>Браузер</b><p>Работа в фоне</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#screen"/></svg><b>Приложения</b><p>Управление окнами</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#stop"/></svg><b>Остановка</b><p>В любой момент</p></div>
+  </div>
+</section>
+
+<section class="card" data-slide="2">
+  <div class="eyebrow">DSH · Управление Windows <span>Пример задачи</span></div>
+  <h1>От запроса<br>до результата</h1>
+  <p class="intro">Например: «Заполни форму отчёта о командировке».</p>
+  <div class="tiles">
+    <div class="tile"><span class="number">01</span><b>Запрос</b><p>Назовите задачу и данные для формы.</p></div>
+    <div class="tile"><span class="number">02</span><b>Интерфейс</b><p>Агент находит нужные поля и кнопки.</p></div>
+    <div class="tile"><span class="number">03</span><b>Проверка</b><p>Агент заполнит поля и проверит результат.</p></div>
+  </div>
+</section>
+
+<section class="card browser" data-slide="3">
+  <div class="eyebrow">DSH · Управление Windows <span>Работа в браузере</span></div>
+  <h1>Браузер работает<br>в фоне</h1>
+  <p class="intro">У DSH своё окно браузера: агент не перехватывает вашу мышь.</p>
+  <div class="tiles">
+    <div class="tile"><svg aria-hidden="true"><use href="#window"/></svg><b>Синяя рамка</b><p>Окно DSH</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#mark"/></svg><b>Синий значок</b><p>Вкладка агента</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#cursor"/></svg><b>Стрелка</b><p>Место нажатия</p></div>
+  </div>
+</section>
+
+<section class="card stop" data-slide="4">
+  <div class="eyebrow">DSH · Управление Windows <span>Рабочий стол</span></div>
+  <h1>Управление<br>приложениями</h1>
+  <p class="intro">Когда агент использует мышь и клавиатуру, на экране появляются подсказки.</p>
+  <div class="tiles">
+    <div class="tile"><svg aria-hidden="true"><use href="#shield"/></svg><b>Полоса сверху</b><p>Подсветка по краю экрана</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#cursor"/></svg><b>Метка DSH</b><p>Рядом с указателем</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#stop"/></svg><b>Esc</b><p>Немедленная остановка</p></div>
+  </div>
+</section>
+
+<section class="card" data-slide="5">
+  <div class="eyebrow">DSH · Управление Windows <span>История действий</span></div>
+  <h1>Каждый шаг<br>виден в чате</h1>
+  <p class="intro">Агент записывает действия, прикладывает снимки экрана и сообщает итог.</p>
+  <div class="tiles">
+    <div class="tile"><svg aria-hidden="true"><use href="#list"/></svg><b>Действия</b><p>Что сделал агент</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#image"/></svg><b>Снимки</b><p>Что было на экране</p></div>
+    <div class="tile"><svg aria-hidden="true"><use href="#chat"/></svg><b>Итог</b><p>Чем всё закончилось</p></div>
+  </div>
+</section>
+
+<section class="card settings" data-slide="6">
+  <div class="eyebrow">DSH · Управление Windows <span>Настройки</span></div>
+  <h1>Настройки<br>агента DSH</h1>
+  <p class="intro">На одной странице — настройки браузера, окон и набора инструментов.</p>
+  <div class="tiles">
+    <div class="tile">Браузер в приоритете</div>
+    <div class="tile">Показ окна браузера</div>
+    <div class="tile">Выбор браузера</div>
+    <div class="tile">Сохранять вход на сайтах</div>
+  </div>
+</section>
+
+<template id="caption">
+  <footer>Перевод исходных материалов · не скриншот форка <span></span></footer>
+</template>
+<script>
+  const slides = [...document.querySelectorAll('[data-slide]')];
+  const selected = new URLSearchParams(location.search).get('slide');
+  const card = slides.find(slide => slide.dataset.slide === selected) || slides[0];
+  const caption = document.getElementById('caption').content.cloneNode(true);
+  caption.querySelector('span').textContent = `${card.dataset.slide} / ${slides.length}`;
+  card.append(caption);
+  card.classList.add('active');
+</script>
+</body>
+</html>

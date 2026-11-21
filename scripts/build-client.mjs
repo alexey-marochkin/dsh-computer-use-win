@@ -9,11 +9,15 @@ import {OVERLAY_STRINGS} from '../mcp/overlay-strings.mjs';
 const root=new URL('../',import.meta.url);
 export async function buildClient({check=false}={}) {
   const pkg=JSON.parse(await readFile(new URL('package.json',root),'utf8'));
-  const dictionaries=Object.fromEntries(await Promise.all(['zh','en'].map(async locale=>[
+  const locales=['zh','en','ru'];
+  const dictionaries=Object.fromEntries(await Promise.all(locales.map(async locale=>[
     locale,JSON.parse(await readFile(new URL(`client/strings/${locale}.json`,root),'utf8'))
   ])));
-  if(JSON.stringify(Object.keys(dictionaries.zh).sort())!==JSON.stringify(Object.keys(dictionaries.en).sort()))throw new Error('Locale dictionaries have different keys');
-  for(const tool of TOOL_CATALOG)for(const locale of ['zh','en'])for(const prefix of ['tool_','toolHint_'])if(typeof dictionaries[locale][prefix+tool.name]!=='string')throw new Error(`Missing ${locale}.${prefix}${tool.name}`);
+  const englishKeys=JSON.stringify(Object.keys(dictionaries.en).sort());
+  for(const locale of locales) {
+    if(JSON.stringify(Object.keys(dictionaries[locale]).sort())!==englishKeys)throw new Error(`Locale dictionary ${locale} has different keys`);
+    for(const tool of TOOL_CATALOG)for(const prefix of ['tool_','toolHint_'])if(typeof dictionaries[locale][prefix+tool.name]!=='string')throw new Error(`Missing ${locale}.${prefix}${tool.name}`);
+  }
   const groups=['observe','input','windows','other'].map(group=>[group,TOOL_CATALOG.filter(tool=>tool.group===group).sort((a,b)=>a.uiOrder-b.uiOrder).map(tool=>[tool.name])]);
   const data={PLUGIN_VERSION:pkg.version,allToolNames:TOOL_NAMES,liteToolNames:LITE_TOOL_NAMES,toolGroups:groups,defaults:CLIENT_DEFAULT_SETTINGS,settingRules:Object.fromEntries(Object.entries(SETTINGS_SCHEMA).map(([key,{type,min,max,maxLength}])=>[key,{type,min,max,maxLength}])),dictionaries,defaultIndicatorTexts:Object.values(OVERLAY_STRINGS).map(table=>table.indicatorDefault)};
   let source=(await readFile(new URL('client/src/main.js',root),'utf8')).replace(/\r\n?/g,'\n');

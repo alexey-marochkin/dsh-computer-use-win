@@ -39,6 +39,7 @@
     "scripts/native/wcu-takeover-netfx.dll",
     "scripts/native/manifest.json",
     "cordis.patch.yml",
+    "locale/*.json",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
@@ -62,6 +63,7 @@
     "./client": "./mcp/client.js",
     "./mcp/server.mjs": "./mcp/server.mjs",
     "./mcp/dsh-plugin.mjs": "./mcp/dsh-plugin.mjs",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "scripts": {

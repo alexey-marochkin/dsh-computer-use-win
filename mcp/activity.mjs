@@ -45,7 +45,11 @@ export function actionLabel(name,args={},locale='zh'){
   if(tool==='batch'){
     const steps=Array.isArray(args.steps)?args.steps:[];
     const kinds=[...new Set(steps.map(step=>actionLabel(step?.action,{...callArguments(step?.arguments),browserTab:args.browserTab},locale)).filter(Boolean))];
-    const count=formatText(steps.length===1?words.batchOne:words.batch,steps.length);
+    const size=steps.length;
+    const russian=overlayLocale(locale)==='ru';
+    const singular=russian?size%10===1&&size%100!==11:size===1;
+    const few=russian&&size%10>=2&&size%10<=4&&(size%100<12||size%100>14);
+    const count=formatText(singular?words.batchOne:few?words.batchFew:words.batch,size);
     if(!kinds.length)return count;
     const listed=kinds.slice(0,2).join(words.listSeparator);
     return formatText(words.batchKinds,count,kinds.length>2?formatText(words.batchMore,listed):listed);

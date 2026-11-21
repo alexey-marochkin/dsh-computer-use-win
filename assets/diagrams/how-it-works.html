@@ -13,6 +13,7 @@
   .hint { color: var(--muted); font-size: 12px; }
   .term { margin: 0; padding: 9px 11px; border-radius: 8px; background: #0d1117; border: 1px solid #30363d; color: #e6edf3; font: 11px/1.6 var(--mono); white-space: pre; }
   .term .prompt { color: #7aaaff; }
+  .term:lang(ru), .hint:empty { display: none; }
   .chat { flex: 1; display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--chat-line); background: var(--chat); }
   .bubble { align-self: flex-end; max-width: 92%; padding: 6px 10px; border-radius: 10px 10px 3px 10px; background: var(--bubble); font-size: 12px; }
   .rows { list-style: none; padding: 0; display: grid; gap: 4px; }
@@ -119,14 +120,14 @@
       </div>
       <p class="gloss" data-t="s3WebGloss"></p>
       <p class="cap" data-t="s3Web"></p>
-      <div class="screen glow">
+      <div class="screen glow" data-fit>
         <div class="window"></div>
-        <div class="pill"><span class="dot"></span><span>DSH 正在控制电脑</span><span class="sep"></span><kbd>Esc</kbd><span class="hint-stop">停止</span></div>
+        <div class="pill" data-fit><span class="dot"></span><span data-t="pillControl"></span><span class="sep"></span><kbd>Esc</kbd><span class="hint-stop" data-t="pillStop"></span></div>
         <span class="pointer agent"><svg viewBox="0 0 12 18" aria-hidden="true"><path d="M1 1v13.5l3.4-3.1 2.2 5 2.2-1-2.1-4.8H11L1 1Z" fill="#fff" stroke="#111" stroke-width="1" stroke-linejoin="round"/></svg><span class="pointer-tag">DSH</span></span>
       </div>
       <p class="gloss" data-t="s3DeskGloss"></p>
       <p class="cap" data-t="s3Desk"></p>
-      <div class="ov" id="ov" data-solid><p class="ov-head"><span>DSH · 第 3 步 · 执行中</span><svg class="ov-lock" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.5" fill="rgba(220,229,242,.16)"/><path d="M7.6 9.2V7.6a2.4 2.4 0 0 1 4.8 0v1.6" fill="none" stroke="#c4d0e0" stroke-width="1.2"/><rect x="6.6" y="9" width="6.8" height="5" rx="1" fill="#c4d0e0"/></svg></p><p class="ov-sub">滚动页面</p><p class="ov-step">第 2 步 · 打开新标签页</p><p class="ov-text">搜索结果已经打开，接下来滚动到页面底部，确认结果。</p></div>
+      <div class="ov" id="ov" data-solid><p class="ov-head"><span data-t="overlayHead"></span><svg class="ov-lock" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.5" fill="rgba(220,229,242,.16)"/><path d="M7.6 9.2V7.6a2.4 2.4 0 0 1 4.8 0v1.6" fill="none" stroke="#c4d0e0" stroke-width="1.2"/><rect x="6.6" y="9" width="6.8" height="5" rx="1" fill="#c4d0e0"/></svg></p><p class="ov-sub" data-t="overlaySub"></p><p class="ov-step" data-t="overlayStep"></p><p class="ov-text" data-t="overlayText"></p></div>
       <p class="gloss" data-t="s3OverlayGloss"></p>
       <p class="cap" data-t="s3Overlay"></p>
     </article>
@@ -168,7 +169,10 @@ Diagram.render({
     n2: '定位', n2d: '找到要操作的目标',
     n3: '执行', n3d: '在后台操作控件或网页元素，不行再借用鼠标键盘',
     n4: '确认', n4d: '等预期的变化出现',
-    loopBack: '还没达到目标，就再观察一次'
+    loopBack: '还没达到目标，就再观察一次',
+    pillControl: 'DSH 正在控制电脑', pillStop: '停止',
+    overlayHead: 'DSH · 第 3 步 · 执行中', overlaySub: '滚动页面',
+    overlayStep: '第 2 步 · 打开新标签页', overlayText: '搜索结果已经打开，接下来滚动到页面底部，确认结果。'
   },
   en: {
     s1Title: 'Install once',
@@ -193,7 +197,38 @@ Diagram.render({
     n2: 'Locate', n2d: 'Find the target',
     n3: 'Act', n3d: 'Use the control or page element in the background, or borrow the mouse and keyboard',
     n4: 'Confirm', n4d: 'Wait until the expected change appears',
-    loopBack: 'Not there yet? Look again'
+    loopBack: 'Not there yet? Look again',
+    pillControl: 'DSH 正在控制电脑', pillStop: '停止',
+    overlayHead: 'DSH · 第 3 步 · 执行中', overlaySub: '滚动页面',
+    overlayStep: '第 2 步 · 打开新标签页', overlayText: '搜索结果已经打开，接下来滚动到页面底部，确认结果。'
+  },
+  ru: {
+    s1Title: 'Откройте настройки',
+    s1Open: 'Этот форк пока не опубликован.',
+    s1Restart: '',
+    s1Settings: 'Если плагин уже подключён, откройте в DSH Desktop «Настройки → Управление компьютером». Здесь можно настроить браузер, индикаторы, панель прогресса и инструменты. Настройки по умолчанию можно оставить:',
+    setTitle: 'Веб-страницы и браузер', setFirst: 'Предпочитать управление веб-страницей', setVisible: 'Показывать окно браузера DSH',
+    s2Title: 'Дайте задачу в диалоге',
+    s2Ask: 'Открой браузер, найди «Windows UI Automation» и проверь, что появились результаты поиска.',
+    rowType: 'Ввод текста', rowKey: 'Нажатие клавиши', rowCheck: 'Проверка результата', done: 'Готово',
+    details: 'Шаги и снимки экрана',
+    s3Title: 'Следите за работой',
+    s3WebGloss: '',
+    s3Web: '<b>Веб-страницы:</b> браузер DSH с синей рамкой работает в фоне. Значок вкладки и стрелка показывают место действия, не двигая ваш указатель. Остановка — кнопкой DSH.',
+    s3DeskGloss: '',
+    s3Desk: '<b>Приложения Windows:</b> при вводе подсвечивается край экрана, рядом с указателем появляется метка DSH. <kbd>Esc</kbd> сразу прерывает текущую операцию.',
+    s3OverlayGloss: '',
+    s3Overlay: '<b>Панель прогресса</b> показывает ход рассуждений и действий по шагам и не перехватывает мышь. Наведите указатель на замок, чтобы переместить панель или изменить её размер.',
+    pillControl: 'DSH управляет ПК', pillStop: 'Стоп',
+    overlayHead: 'DSH · Шаг 3 · Выполняется', overlaySub: 'Прокрутка страницы',
+    overlayStep: 'Шаг 2 · Новая вкладка', overlayText: 'Результаты открыты. Прокручу страницу до конца и проверю их.',
+    loopTitle: 'Как агент выполняет каждый шаг',
+    loopNote: 'Веб-страницы и приложения используют одни и те же инструменты; шаги видны в диалоге',
+    n1: 'Наблюдение', n1d: 'Проверить окна, страницы, элементы и текст',
+    n2: 'Поиск', n2d: 'Найти нужный элемент',
+    n3: 'Действие', n3d: 'Действовать в фоне или временно взять мышь и клавиатуру',
+    n4: 'Проверка', n4d: 'Дождаться ожидаемого изменения',
+    loopBack: 'Цель не достигнута? Снова проверить состояние'
   }
 }, ({ box, wire, label, text }) => {
   const s1 = box('#s1'), s2 = box('#s2'), s3 = box('#s3');

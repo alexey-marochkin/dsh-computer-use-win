@@ -1,4 +1,44 @@
-# 插件市场配图
+# Иллюстрации для витрины плагинов
+
+[Русские карточки — исходник](Карточки%20витрины.html) · [Исходные карточки на китайском с английскими подписями](market.html) · [中文原文](#插件市场配图)
+
+## Русская версия
+
+В `../ru/market-1.png` … `../ru/market-6.png` — шесть иллюстраций размером 1500 × 1000: возможности, пример задачи, управление браузером, управление рабочим столом, история действий и настройки. Это временный перевод и адаптация исходных материалов, а не актуальные скриншоты интерфейса форка. На каждой карточке есть соответствующая пометка.
+
+Откройте [русский HTML-исходник](Карточки%20витрины.html) в браузере и добавьте к адресу `?slide=1` … `?slide=6`, чтобы выбрать карточку. Для PNG используйте область 750 × 500 CSS-пикселей и масштаб 2×. Например, из каталога `assets/market` в PowerShell:
+
+```powershell
+$chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+$page = [uri]::new((Resolve-Path -LiteralPath '.\Карточки витрины.html').Path).AbsoluteUri
+New-Item -ItemType Directory -Path '..\ru' -Force | Out-Null
+$output = (Resolve-Path -LiteralPath '..\ru').Path
+$profile = Join-Path ([IO.Path]::GetTempPath()) ('market-ru-' + [guid]::NewGuid())
+foreach ($slide in 1..6) {
+    $argsForChrome = @('--headless=new', '--hide-scrollbars', '--window-size=750,500',
+        '--force-device-scale-factor=2', "--user-data-dir=`"$profile`"",
+        "--screenshot=`"$output\market-$slide.png`"", "${page}?slide=$slide")
+    $process = Start-Process $chrome -ArgumentList $argsForChrome -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "Chrome exit code: $($process.ExitCode)" }
+}
+```
+
+Для Edge замените путь в `$chrome`. Временный профиль браузера можно удалить после рендера. `render.mjs` пересобирает только оригиналы в `assets/market`, не запускайте его для русской версии.
+
+## Исходные материалы
+
+В оригинальной витрине dshmarket список изображений задаёт `publish/screenshots.json`, а значок — поле `icon` в `publish/awesome-list-entry.yml`. [Исходник значка](icon.html) не содержит текста внутри изображения; размер PNG — 180 × 180.
+
+- `src-browser.png` — исходный снимок отдельного окна Edge: тестовая форма возмещения расходов, вымышленные имена. Страница с адресом `oa.example.com` подставлена через CDP Fetch; окно снято через PrintWindow.
+- `src-desktop.png` — исходный снимок калькулятора Windows: агент вычислил 1999 × 12 через UI Automation. Полоса, рамка и метка DSH показаны в тестовом режиме; стрелка указателя дорисована в `market.html`, поскольку её нет на снимке.
+- `src-settings.png` — исходный снимок настроек из `mcp/client.js`, отрисованных в тестовой оболочке Electron.
+- `src-steps.png` и `src-result.png` — исходная запись поиска «晴天» в DSH Desktop 0.5.1 от 24.10.2026.
+
+Китайский текст оригинала сохранён ниже. В полной карточке читайте заголовок, пояснения и пометку; в миниатюрах витрины (220 × 150, 132 × 88) основную мысль передаёт заголовок.
+
+---
+
+## 插件市场配图
 
 插件市场（dshmarket）详情页和卡片用的图，由 `publish/screenshots.json` 列出，`publish/awesome-list-entry.yml` 的 `icon` 指向卡片图标。
 

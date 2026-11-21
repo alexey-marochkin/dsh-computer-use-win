@@ -6,9 +6,10 @@
 // render.mjs refuses to publish.
 (() => {
   const query = new URLSearchParams(location.search);
-  const lang = query.get('lang') === 'en' ? 'en' : 'zh';
+  const requestedLang = query.get('lang');
+  const lang = ['en', 'ru'].includes(requestedLang) ? requestedLang : 'zh';
   const theme = query.get('theme') === 'dark' ? 'dark' : 'light';
-  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
   document.documentElement.dataset.theme = theme;
   const NS = 'http://www.w3.org/2000/svg';
   let canvas, svg, origin;
