@@ -18,7 +18,7 @@ Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell
   [Console]::WriteLine((@{id=$r.id;ok=$true;action=$r.action;args=$r.args} | ConvertTo-Json -Depth 20 -Compress))
 }
 `);
-const prefix='windows_computer_use_', reports=[];
+const prefix='windows_computer_use_', reports=[], normalTools=TOOL_NAMES.filter(n=>n!=='fill_saved_password');
 const data=r=>JSON.parse(r.content[0].text);
 const stripDescriptions=value=>Array.isArray(value)?value.map(stripDescriptions):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([key])=>key!=='description').map(([key,child])=>[key,stripDescriptions(child)])):value;
 for(const mode of ['lite','full']) {
@@ -28,7 +28,7 @@ for(const mode of ['lite','full']) {
   try {
     assert.equal((await client.init()).capabilities.tools.listChanged,true);
     const initial=(await client.request('tools/list')).tools;
-    assert.equal(initial.length,mode==='lite'?LITE_TOOL_NAMES.length:TOOL_NAMES.length);
+    assert.equal(initial.length,mode==='lite'?LITE_TOOL_NAMES.length:normalTools.length);
     const catalogue=data(await manage({}));assert.equal(catalogue.tools.length,TOOL_NAMES.length-1);
     for(const advertised of initial.filter(t=>t.name!==prefix+'tools')) {
       const described=data(await manage({operation:'describe',names:[advertised.name]}));
@@ -67,12 +67,12 @@ assert.deepEqual(normalizeSettings({mode:'lite'}).enabledTools,TOOL_NAMES,'Legac
 assert.equal(normalizeSettings({}).toolPreset,'full');
 assert.equal(normalizeSettings({enabledTools:['wait']}).toolPreset,'custom','Migrate saved .11 selections');
 assert.deepEqual(enabledToolsForSettings({toolPreset:'lite',enabledTools:[]}),LITE_TOOL_NAMES);
-assert.deepEqual(enabledToolsForSettings({toolPreset:'full',enabledTools:[]}),TOOL_NAMES);
+assert.deepEqual(enabledToolsForSettings({toolPreset:'full',enabledTools:[]}),normalTools);
 assert.deepEqual(enabledToolsForSettings({toolPreset:'custom',enabledTools:[]}),[]);
 assert.throws(()=>normalizeSettings({toolPreset:'unknown'}));
 assert.deepEqual(normalizeEnabledTools(['wait','screenshot','wait']),TOOL_NAMES.filter(x=>['wait','screenshot'].includes(x)));
 for(const invalid of [null,'wait',['unknown'],['wait',1],Array(TOOL_NAMES.length+1).fill('wait')])assert.throws(()=>normalizeEnabledTools(invalid));
-for(const selection of [['screenshot','wait','tools'],['wait'],[],[...TOOL_NAMES]]){
+for(const selection of [['screenshot','wait','tools'],['wait'],[],[...normalTools]]){
   const client=new McpTestClient(process.execPath,[path.join(root,'mcp/server.mjs')],{env:{...process.env,WCU_TOOL_MODE:'lite',WCU_ENABLED_TOOLS:JSON.stringify(selection)}});
   try {
     await client.init();
@@ -84,7 +84,7 @@ for(const selection of [['screenshot','wait','tools'],['wait'],[],[...TOOL_NAMES
     }
     if(selection.includes('tools')){
       const catalogue=data(await client.call(prefix+'tools',{}));
-      assert.equal(catalogue.mode,selection.length===TOOL_NAMES.length?'full':'custom');
+      assert.equal(catalogue.mode,selection.length===normalTools.length?'full':'custom');
       assert.equal(catalogue.tools.find(x=>x.name==='drag').available,selection.includes('drag'));
       if(!selection.includes('drag')){
         const denied=await client.call(prefix+'tools',{operation:'enable',names:['wait','drag']});

@@ -4,9 +4,13 @@ import path from 'node:path';
 import { buildClient } from './build-client.mjs';
 
 const client = await buildClient({ check: true });
-const shell = path.win32.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-const native = spawnSync(shell, ['-NoProfile', '-File', path.join(import.meta.dirname, 'build-native.ps1'), '-Check'], { windowsHide: true, encoding: 'utf8' });
-if (native.error || native.status !== 0) throw new Error(native.error?.message || native.stderr);
+let nativeResult = { skippedOnNonWindows: true };
+if (process.platform === 'win32') {
+  const shell = path.win32.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const native = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'build-native.ps1'), '-Check'], { windowsHide: true, encoding: 'utf8' });
+  if (native.error || native.status !== 0) throw new Error(native.error?.message || native.stderr);
+  nativeResult = JSON.parse(native.stdout);
+}
 
 let packAudit;
 if (process.argv.includes('--pack')) {
@@ -36,4 +40,4 @@ if (process.argv.includes('--pack')) {
   packAudit = { checked: true, fileCount: names.length, totalBytes: (Array.isArray(parsed) ? parsed[0]?.size : parsed?.size) ?? 0 };
 }
 
-console.log(JSON.stringify({ client, native: JSON.parse(native.stdout), ...(packAudit ? { packAudit } : {}) }));
+console.log(JSON.stringify({ client, native: nativeResult, ...(packAudit ? { packAudit } : {}) }));

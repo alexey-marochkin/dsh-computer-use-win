@@ -4,9 +4,13 @@ import {realpathSync, readFileSync, statSync, openSync, writeFileSync, closeSync
 import {fileURLToPath} from 'node:url';
 import {atomicJson} from './takeover.mjs';
 import {formatText, overlayStrings, systemLocale} from './overlay-strings.mjs';
+import {passwordTarget} from './protected-password.mjs';
+import {browserToolAction} from './catalog.mjs';
 
-const short = name => String(name ?? '').replace(/^(?:mcp__[^_]+__|web:)?windows_computer_use_/, '');
-export const isWincuTool = name => /^(?:mcp__[^_]+__|web:)?windows_computer_use_[a-z_]+$/.test(name);
+const short = name => browserToolAction(name) ?? String(name ?? '').replace(/^(?:mcp__[^_]+__|web:)?windows_computer_use_/, '');
+export const isWincuTool = name => !!browserToolAction(name) || /^(?:mcp__[^_]+__|web:)?windows_computer_use_[a-z_]+$/.test(name);
+// Подпись действует только для исходного публичного канала, а не для второго имени действия.
+const grantName = name => browserToolAction(name) ? String(name).replace(/^mcp__wincu__/, '') : short(name);
 export const parseArguments = value => {
   if (typeof value === 'string') { try { return JSON.parse(value); } catch { return {}; } }
   return value && typeof value === 'object' ? value : {};
@@ -20,6 +24,8 @@ const unc = value => {
 const stable = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const verdict = (kind, reason, displayReason = reason) => ({kind, reason, displayReason});
+const passwordAction = 'fill_saved_password';
+const passwordArgKeys = ['browserTab','elementId','pageUrl','credentialFile'];
 
 const ALLOWED_NAV_SCHEMES = new Set(['http:', 'https:', 'file:', 'about:', 'data:']);
 const BLOCKED_SCRIPT_OR_INTERNAL_SCHEMES = new Set([
@@ -254,6 +260,22 @@ export function classifyOperation(name, args = {}, env = process.env, locale = e
     if (asks.length) return verdict('ask', 'WCU_APPROVAL_REQUIRED: this batch includes sensitive operations.', asks.map(x => x.displayReason).join('\n\n'));
     return verdict('allow');
   }
+  if (action === passwordAction) {
+    if (seenTabs) return verdict('deny', 'PASSWORD_BATCH_DENIED: protected fill is not allowed in a batch.');
+    const target = passwordTarget(args, env.passwordSettings);
+    if (!target || !passwordArgKeys.every(key=>typeof args[key]==='string') ||
+      Object.keys(args).some(key=>key!=='submitElementId' && !passwordArgKeys.includes(key)) ||
+      !/^t[0-9a-z]+$/u.test(args.browserTab)) {
+      return verdict('deny', 'PASSWORD_TARGET_REJECTED: specify the exact HTTPS page, DPAPI file and its current page element.');
+    }
+    const pageElement=new RegExp(`^${args.browserTab}:[0-9]+$`, 'u');
+    if (!pageElement.test(args.elementId) || (Object.hasOwn(args,'submitElementId') &&
+      (typeof args.submitElementId!=='string' || !pageElement.test(args.submitElementId) || args.submitElementId===args.elementId))) {
+      return verdict('deny', 'PASSWORD_TARGET_REJECTED: password field and optional submit button must be distinct elements in the same tab.');
+    }
+    return verdict('ask', 'PASSWORD_APPROVAL_REQUIRED: protected sign-in requires explicit confirmation.',
+      formatText(strings.approvePasswordFill, target.page, target.file));
+  }
   const userTabNeed = tabAsk(args, seenTabs);
   if (action === 'launch_app') {
     if (unc(args.target) || unc(args.workingDirectory)) return verdict('deny', 'WCU_POLICY_DENIED: network application paths are not supported.');
@@ -327,7 +349,8 @@ export function collectApprovalRequirements(name, args = {}, env = process.env) 
     fileUrls: new Set(),
     uploads: new Set(),
     connectTargets: new Set(),
-    userTabs: new Set()
+    userTabs: new Set(),
+    passwordFills: new Set()
   };
   const visit = (opName, opArgs) => {
     if (!opArgs || typeof opArgs !== 'object') return;
@@ -339,6 +362,10 @@ export function collectApprovalRequirements(name, args = {}, env = process.env) 
         if (!step || typeof step !== 'object') continue;
         visit(step.action, {...opArgs, ...(step.arguments && typeof step.arguments === 'object' ? step.arguments : {}), steps: undefined});
       }
+      return;
+    }
+    if (action === 'fill_saved_password') {
+      reqs.passwordFills.add(stable(opArgs));
       return;
     }
     if (action === 'launch_app') {
@@ -414,7 +441,8 @@ export function assertOperation(name, args, {env = process.env, approved = false
   }
   const decision = classifyOperation(name, args, env);
   if (decision.kind === 'deny') throw Error(decision.reason);
-  if (decision.kind === 'ask' && !approved) {
+  if (action === 'fill_saved_password' && !grants?.passwordFills?.has(stable(args))) throw Error(decision.reason);
+  if (decision.kind === 'ask' && !approved && action !== 'fill_saved_password') {
     const tabKey = targetTabKey(args);
     if (tabKey) assertTabApproved(tabKey, getUserTabs(), false, grants);
     if (action === 'launch_app') {
@@ -444,7 +472,7 @@ export function assertOperation(name, args, {env = process.env, approved = false
 // A grant exists only after DSH has passed its approval gate. It is bound to
 // this call's exact arguments, expires quickly and is consumed once by MCP.
 export function mintGrant(name, args, secret, now = Date.now()) {
-  const body = {name: short(name), args, nonce: randomUUID(), expires: now + 120000};
+  const body = {name: grantName(name), args, nonce: randomUUID(), expires: now + 120000};
   const payload = Buffer.from(stable(body)).toString('base64url');
   return payload + '.' + createHmac('sha256', secret).update(payload).digest('base64url');
 }
@@ -475,7 +503,7 @@ export function consumeGrant(token, name, args, secret, used, now = Date.now(), 
     const got = Buffer.from(signature, 'base64url');
     if (got.length !== want.length || !timingSafeEqual(want, got)) return false;
     const body = JSON.parse(Buffer.from(payload, 'base64url'));
-    if (!Number.isFinite(body.expires) || typeof body.nonce !== 'string' || !body.nonce || body.expires < now || body.expires > now + 125000 || body.name !== short(name)) return false;
+    if (!Number.isFinite(body.expires) || typeof body.nonce !== 'string' || !body.nonce || body.expires < now || body.expires > now + 125000 || body.name !== grantName(name)) return false;
     for (const [nonce, expires] of used) if (expires < now) used.delete(nonce);
     if (used.has(body.nonce) || stable(body.args) !== stable(args)) return false;
     if (registryFile && !reserveNonce(registryFile, body.nonce, body.expires, now)) return false;
@@ -501,11 +529,15 @@ export function sessionSkipsApproval(ctx, exec) {
 
 export function installHostPolicy(ctx, runtime) {
   const gated = new WeakMap();
+  const chatPasswordGrants = new WeakMap();
+  let passwordGrantGeneration = 0;
+  const clearPasswordGrants = () => { passwordGrantGeneration++; };
   const env = () => ({
     WCU_HOST_PORTS: (runtime.hostPorts ?? []).join('|'),
     WCU_HOST_PORT_FILE: runtime.hostPortFile,
     WCU_USER_TABS_FILE: runtime.userTabsFile,
-    WCU_LOCALE: runtime.getLocale?.() ?? runtime.locale ?? systemLocale()
+    WCU_LOCALE: runtime.getLocale?.() ?? runtime.locale ?? systemLocale(),
+    passwordSettings: runtime.getPasswordSettings?.()
   });
   const disposePreExecute = ctx.on('tools/pre-execute', async (exec, next) => {
     if (!isWincuTool(exec.name)) return next();
@@ -515,6 +547,7 @@ export function installHostPolicy(ctx, runtime) {
     const decision = classifyOperation(exec.name, args, currentEnv, currentEnv.WCU_LOCALE);
     if (decision.kind === 'ask') gated.set(exec, stable(args));
     if (decision.kind === 'deny') return decision;
+    if (short(exec.name) === passwordAction) return next();
     const downstream = await next();
     if (decision.kind !== 'ask' || downstream.kind !== 'allow') return downstream;
     // The grant is still minted in tools/execute, bound to these arguments.
@@ -527,8 +560,41 @@ export function installHostPolicy(ctx, runtime) {
     const previous = exec.arguments;
     const args = parseArguments(previous);
     if (stable(args) !== approvedArguments) throw Error('WCU_APPROVAL_REQUIRED: arguments changed after the approval request.');
+    if (short(exec.name) === passwordAction) {
+      const session = exec.agent?.session;
+      const approval = ctx.get?.('approval');
+      const canApprove = () => !exec.signal?.aborted && approval?.effectivePolicy?.(session) === 'ask';
+      if (!session || !canApprove() || typeof approval.request !== 'function') {
+        throw Error('PASSWORD_APPROVAL_REQUIRED: protected fill needs an interactive chat with approvals enabled.');
+      }
+      const target = passwordTarget(args, runtime.getPasswordSettings?.());
+      if (!target) throw Error('PASSWORD_TARGET_REJECTED: protected fill is no longer available.');
+      const pair = JSON.stringify([target.page, target.file]);
+      const generation = passwordGrantGeneration;
+      let grant = chatPasswordGrants.get(session);
+      if (grant) {
+        if (grant.pair !== pair || grant.generation !== generation) throw Error('PASSWORD_APPROVAL_REQUIRED: use a new chat for another pair or after settings changed.');
+        if (!grant.confirmed) throw Error('PASSWORD_APPROVAL_REQUIRED: the single confirmation for this chat is pending or was not granted.');
+      } else {
+        // Резервируем один запрос сразу: параллельный вызов не откроет второе подтверждение.
+        grant = {pair,generation,confirmed:false};
+        chatPasswordGrants.set(session,grant);
+        const displayReason = Object.fromEntries(['ru','en','zh'].map(locale=>[
+          locale, formatText(overlayStrings(locale).approvePasswordFill, target.page, target.file)
+        ]));
+        const outcome = await approval.request({agent:exec.agent, toolName:exec.name, callId:exec.callId,
+          reason:'Allow protected password fill and sign-in submission for this exact page and file in the current chat.', displayReason, signal:exec.signal});
+        if (outcome !== 'allowed-once') throw Error('PASSWORD_APPROVAL_REQUIRED: the page and file were not confirmed.');
+      }
+      if (generation !== passwordGrantGeneration || !canApprove() || stable(parseArguments(exec.arguments)) !== approvedArguments ||
+          !passwordTarget(args, runtime.getPasswordSettings?.())) {
+        throw Error('PASSWORD_APPROVAL_REQUIRED: chat or browser settings changed; no password was read.');
+      }
+      // Разрешение на чат остаётся у хоста; каждый запрос MCP получает новый одноразовый токен.
+      grant.confirmed = true;
+    }
     exec.arguments = {...args, _wcuApproval: mintGrant(exec.name, args, runtime.approvalSecret)};
     try { return await next(); } finally { exec.arguments = previous; }
   }, {global: true});
-  return {disposePreExecute};
+  return {disposePreExecute,clearPasswordGrants};
 }

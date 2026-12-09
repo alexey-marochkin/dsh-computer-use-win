@@ -138,8 +138,10 @@ export async function atomicJsonAsync(file, value) {
 
 export class TakeoverControl {
   constructor({ powershell = DEFAULT_POWERSHELL, onStop = () => {}, configFile = process.env.WCU_CONFIG_FILE,
-    stateFile = process.env.WCU_STATE_FILE, activityFile=process.env.WCU_ACTIVITY_FILE,testMode = false, config = {}, locale } = {}) {
+    stateFile = process.env.WCU_STATE_FILE, activityFile=process.env.WCU_ACTIVITY_FILE,testMode = false, config = {}, locale,
+    browserButton = () => '', onBrowserClick = () => false } = {}) {
     this.powershell = powershell; this.onStop = onStop; this.configFile = configFile; this.stateFile = stateFile;
+    this.browserButton = browserButton; this.onBrowserClick = onBrowserClick;
     // The overlay's language: the DSH interface language the host writes into
     // the activity file, unless a caller fixes one; standalone, the system's.
     this.fixedLocale = locale; this.locale = overlayLocale(locale ?? systemLocale());
@@ -231,11 +233,14 @@ export class TakeoverControl {
       const indicator=held&&activity.indicator!==false;
       // After the turn ends the overlay keeps showing its final state for a
       // short time; that holds no series, indicator or stop key.
-      const turnKey=`${activity.sessionId??''}:${activity.turn??''}:${activity.progress?.startedAt??0}`;
+      const turnKey=JSON.stringify([activity.sessionId,activity.turn,activity.startedAt??activity.progress?.startedAt??0]);
       const rawLingering=!held&&!!activity.progress&&Number.isFinite(activity.lingerUntil)&&activity.lingerUntil>now;
       if(this.config.progressPreviewToken!==this.progressPreviewToken&&this.config.progressPreviewToken>0&&rawLingering)this.suppressedLingerKey=turnKey;
       const lingering=rawLingering&&turnKey!==this.suppressedLingerKey;
-      const progressPayload={enabled:this.config.progressOverlayEnabled&&(held||lingering),turnKey,remoteIndicatorVisible:this.config.remoteIndicatorVisible,locale:this.locale,settings:this.config,progress:{...activity.progress,status:this.paused&&held?'stopped':activity.progress?.status??'waiting'}};
+      this.browserTurnKey=held||lingering?turnKey:null;
+      const enabled=this.config.progressOverlayEnabled&&(held||lingering);
+      const browserToken=enabled?this.browserButton(turnKey):'';
+      const progressPayload={enabled,turnKey,browserToken,remoteIndicatorVisible:this.config.remoteIndicatorVisible,locale:this.locale,settings:this.config,progress:{...activity.progress,status:this.paused&&held?'stopped':activity.progress?.status??'waiting'}};
       const progress=JSON.stringify(progressPayload);
       // After the helper failed, the overlay does not start it again in this
       // series: the poll would launch PowerShell four times a second.
@@ -317,6 +322,20 @@ export class TakeoverControl {
     this.child?.stdin.write(JSON.stringify({command:'cancel_input'})+'\n'+JSON.stringify({command:'stop'})+'\n',()=>{});
     this.onStop(new Error(this.pauseMessage));
   }
+  // Запрос приходит только от нативной кнопки. Обновляем владельца окна перед переходом.
+  async handleBrowserClick(token) {
+    if (this.closed || !token || this.browserClickPending) return;
+    this.browserClickPending = true;
+    let opened = false;
+    try {
+      await this.sync();
+      if (this.config.progressOverlayEnabled && this.browserButton(this.browserTurnKey) === token) opened = await this.onBrowserClick(token);
+    } catch { /* Показываем ошибку в окне, не прерывая инструменты. */ }
+    finally {
+      if (!opened && this.child && !this.closed) await this.command('progress_browser_failed', { token }).catch(() => {});
+      this.browserClickPending = false;
+    }
+  }
   async start() {
     if (this.starting) return this.starting;
     if (this.child) return;
@@ -342,6 +361,9 @@ export class TakeoverControl {
           else if (message.kind === 'stopped') this.fail(new Error(STOPPED));
           else if (message.kind === 'progress-layout') {
             if(this.layoutFile){const entry={id:randomUUID(),patch:message.patch,base:message.base};this.layoutWrite=this.layoutWrite.then(()=>atomicJsonAsync(this.layoutFile,entry)).catch(error=>{process.stderr.write('Overlay settings sync failed: '+error.message+'\n');});}
+          }
+          else if (message.kind === 'progress-browser') {
+            void this.handleBrowserClick(message.token);
           }
           else {
             const pending = this.waiters.get(message.id); if (!pending) continue;

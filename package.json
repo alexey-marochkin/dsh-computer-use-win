@@ -1,6 +1,6 @@
 {
-  "name": "dsh-computer-use-win",
-  "version": "0.6.1",
+  "name": "@devos-dsh/dsh-computer-use-win",
+  "version": "0.6.2",
   "description": "Windows computer use for DeepSeek Harness: an MCP stdio server + PowerShell UIA backend, bridged into DSH via @deepseek-ai/dsh-mcp-client. Read/act on real Windows desktop apps (UI Automation tree, screenshots, typed input, OCR, window management).",
   "type": "module",
   "bin": {
@@ -14,6 +14,8 @@
     "mcp/browser-frames.mjs",
     "mcp/browser-pipe.mjs",
     "mcp/browser.mjs",
+    "mcp/protected-password.mjs",
+    "scripts/read-protected-password.ps1",
     "mcp/catalog.mjs",
     "mcp/diagnostics.mjs",
     "mcp/client.js",
@@ -40,6 +42,7 @@
     "scripts/native/manifest.json",
     "cordis.patch.yml",
     "locale/*.json",
+    "assets/market/icon-180.png",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
@@ -64,6 +67,7 @@
     "./mcp/server.mjs": "./mcp/server.mjs",
     "./mcp/dsh-plugin.mjs": "./mcp/dsh-plugin.mjs",
     "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/market/icon-180.png",
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -92,14 +96,15 @@
   "author": "Yu-tao-Li",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Yu-tao-Li/dsh-computer-use-win.git"
+    "url": "git+https://github.com/alexey-marochkin/dsh-computer-use-win.git"
   },
   "bugs": {
-    "url": "https://github.com/Yu-tao-Li/dsh-computer-use-win/issues"
+    "url": "https://github.com/alexey-marochkin/dsh-computer-use-win/issues"
   },
-  "homepage": "https://github.com/Yu-tao-Li/dsh-computer-use-win#readme",
+  "homepage": "https://devos.aicent.ru/dsh-plugins/dsh-computer-use-win/",
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": ">=0.2.1-0 <0.4.0-0"
   },
   "os": [
     "win32"
@@ -126,5 +131,8 @@
     "@deepseek-ai/dsh-mcp-client": {
       "optional": true
     }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

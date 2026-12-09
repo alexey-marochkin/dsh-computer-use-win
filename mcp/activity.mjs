@@ -1,10 +1,10 @@
 import {atomicJson} from './takeover.mjs';
-import {isQuietCall} from './catalog.mjs';
+import {browserToolAction,isBrowserCall,isQuietCall} from './catalog.mjs';
 import {createProgressSummarizer} from './progress-summary.mjs';
 import {formatText,overlayLocale,overlayStrings,systemLocale} from './overlay-strings.mjs';
 
 export function isDesktopTool(name=''){
-  return /^(?:mcp__wincu__)?windows_computer_use_(?!health$|tools$)[a-z_]+$/.test(name);
+  return !!browserToolAction(name) || /^(?:mcp__wincu__)?windows_computer_use_(?!health$|tools$)[a-z_]+$/.test(name);
 }
 
 export const ACTIVITY_IDLE_MS=30000;
@@ -19,7 +19,7 @@ const callArguments=value=>{
   if(typeof value==='string')try{return JSON.parse(value);}catch{return {};}
   return value&&typeof value==='object'?value:{};
 };
-const shortName=name=>String(name??'').replace(/^(?:mcp__wincu__)?windows_computer_use_/,'');
+const shortName=name=>browserToolAction(name)??String(name??'').replace(/^(?:mcp__wincu__)?windows_computer_use_/,'');
 const cleanText=text=>text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'');
 // Keep UTF-16 limits while moving a cut away from a surrogate pair boundary.
 const high=code=>code>=0xD800&&code<=0xDBFF;
@@ -36,10 +36,22 @@ const lastText=(text,limit)=>{
 };
 const tail=(text,limit)=>text.length>limit?'…'+lastText(text,limit-1):text;
 
+// Для подагента показываем название родительского чата, но не подменяем
+// название обычной сессии, созданной ответвлением от другого чата.
+function chatSessionOf(ctx,session){
+  while(session.header?.origin==='subagent'&&session.header.parentSession){
+    const parent=ctx.get?.('sessions')?.get(session.header.parentSession);
+    if(!parent)break;
+    session=parent;
+  }
+  return session;
+}
+
 // Plain-language names for what a call does, in the overlay's language. They
 // come from the tool name and the shape of the call (page or window, which
 // special element, how many batch steps) and never from values: no typed text,
 // URLs, selectors or coordinates.
+// Показывает действие в терминах вкладки или окна, не раскрывая переданные данные.
 export function actionLabel(name,args={},locale='zh'){
   const tool=shortName(name),words=overlayStrings(locale);
   if(tool==='batch'){
@@ -63,7 +75,7 @@ export function actionLabel(name,args={},locale='zh'){
   }
   const label=words.labels[tool];
   if(!label)return '';
-  return label.length>1&&!args.browserTab?label[1]:label[0];
+  return label.length>1&&!browserToolAction(name)&&!isBrowserCall(args)?label[1]:label[0];
 }
 
 // DSH's stop button aborts a call with a plain object ({kind:'user'}), and its
@@ -120,8 +132,8 @@ export function installActivity(ctx,file,{idleMs=ACTIVITY_IDLE_MS,lingerMs=PROGR
     summaries.update(shown);
     // Only the overlay reads this text. While it is off the text stays in
     // memory, so turning it on mid-turn still shows the whole turn.
-    atomicJson(file,{active:!!owner,sessionId:owner?.id??null,turn:owner?.turn??null,indicator:!!owner?.desktop,expiresAt:owner?Date.now()+5000:0,locale:locale(),
-      ...(shown&&getSettings().progressOverlayEnabled!==false?{progress:shown.progress}:{}),...(!owner&&lingering?{lingerUntil:lingering.until}:{})});
+    atomicJson(file,{active:!!owner,sessionId:shown?.id??null,turn:shown?.turn??null,startedAt:shown?.progress.startedAt??0,indicator:!!owner?.desktop,expiresAt:owner?Date.now()+5000:0,locale:locale(),
+      ...(shown&&getSettings().progressOverlayEnabled!==false?{progress:{...shown.progress,chatTitle:shown.chatTitle}}:{}),...(!owner&&lingering?{lingerUntil:lingering.until}:{})});
     needsPublish=false;
   }catch(error){
     needsPublish=true;
@@ -160,15 +172,20 @@ export function installActivity(ctx,file,{idleMs=ACTIVITY_IDLE_MS,lingerMs=PROGR
     if(session&&turn!==undefined){
       expireIdle();
       if(owner&&owner.id!==session.id)throw Error('COMPUTER_USE_BUSY: Another conversation is using the desktop. Wait for that operation series to finish or stop it before retrying.');
-      if(!owner){owner={id:session.id,session,turn,pending:0,lastActive:Date.now(),desktop:false,progress:startOwner(session,turn)};lingering=undefined;}
+      if(!owner){
+        const chat=chatSessionOf(ctx,session);
+        let chatTitle;
+        try{chatTitle=ctx.get?.('sessionTitle')?.get(chat)?.title;}catch{/* Сбой чтения названия не должен прерывать действие. */}
+        owner={id:session.id,session,chatId:chat.id,chatTitle,turn,pending:0,lastActive:Date.now(),desktop:false,progress:startOwner(session,turn)};lingering=undefined;
+      }
       const current=owner;
       if(current.turn!==turn){current.turn=turn;current.desktop=false;current.progress=startOwner(session,turn);}
       // Browser-lane calls run in the background, and listing windows or waiting
       // touches nothing: they keep the series and its turn, but only a desktop
       // call turns on the screen indicator.
       const args=callArguments(exec.arguments),tool=shortName(exec.name);
-      if(!isQuietCall(tool,args))current.desktop=true;
-      const action=addAction(current.progress,actionLabel(tool,args,locale())||tool);
+      if(!browserToolAction(exec.name)&&!isQuietCall(tool,args))current.desktop=true;
+      const action=addAction(current.progress,actionLabel(exec.name,args,locale())||tool);
       current.pending++;current.progress.status='acting';current.progress.tool=tool;publish();
       try{const result=readableAbort(exec,await next());action.state=result?.isError?'error':'done';current.progress.lastAction={tool,status:result?.isError?'error':'returned'};return result;}
       catch(error){action.state='error';current.progress.lastAction={tool,status:'error'};throw error;}
@@ -177,6 +194,11 @@ export function installActivity(ctx,file,{idleMs=ACTIVITY_IDLE_MS,lingerMs=PROGR
     return readableAbort(exec,await next());
   },{global:true});
   ctx.on('session/event',(session,event)=>{
+    if(event.type==='session/title'){
+      const shown=owner??lingering?.owner;
+      if(shown?.chatId===session.id){shown.chatTitle=event.data.title;publish();}
+      return;
+    }
     const turn=event.data?.turn;
     if(event.type==='turn/end'){
       early.delete(session.id);

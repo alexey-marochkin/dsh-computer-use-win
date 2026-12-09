@@ -19,7 +19,8 @@ await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
 const root = await mkdtemp(path.join(os.tmpdir(), 'wcu-batch-browser-'));
 await mkdir(path.join(root, 'local'));
 const client = new McpTestClient(process.execPath, [fileURLToPath(new URL('../mcp/server.mjs', import.meta.url))], { env: { ...process.env, NODE_ENV: 'test', WCU_TEST_NO_TAKEOVER: '1', WCU_BROWSER_HEADLESS: '1', WCU_IMAGE_MODE: 'file', LOCALAPPDATA: path.join(root, 'local'), WCU_BROWSER_PROFILE: path.join(root, 'agent') } });
-const call = (name, args = {}) => client.call('windows_computer_use_' + name, args);
+const toolPrefix = process.env.WCU_SPLIT_BROWSER_TOOLS === '1' ? 'browser_' : 'windows_computer_use_';
+const call = (name, args = {}) => client.call(toolPrefix + (toolPrefix === 'browser_' && name === 'close_window' ? 'close_tab' : name), args);
 const data = result => JSON.parse(result.content[0].text);
 const good = result => { assert.equal(result.isError, undefined, JSON.stringify(result)); return data(result); };
 const open = async () => good(await call('set_value', { elementId: 'new-tab', value: `http://127.0.0.1:${site.address().port}/` })).opened.id;
@@ -28,7 +29,7 @@ const ref = async (tab, query, controlType) => { const rows = await find(tab, qu
 const reports = [], stops = [];
 try {
   await client.init();
-  const definitions=new Map((await client.request('tools/list')).tools.map(tool=>[tool.name.replace('windows_computer_use_',''),tool.inputSchema]));
+  const definitions=new Map((await client.request('tools/list')).tools.map(tool=>[tool.name.startsWith(toolPrefix) ? tool.name.slice(toolPrefix.length) : tool.name,tool.inputSchema]));
   for (const workload of ['form','music']) {
     for (const mode of ['single','batch']) {
       const tab = await open();

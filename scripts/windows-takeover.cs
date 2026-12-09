@@ -168,8 +168,17 @@ namespace DshTakeover {
     readonly Native.Hook callback;
     readonly ManualResetEvent ready = new ManualResetEvent(false);
     IntPtr hook; volatile uint threadId; long packed; volatile bool seen, testFed, disposed;
-    internal PointerWatch() {
-      callback = OnMouse;
+    readonly Action<string> browserClick;
+    sealed class ClickTarget {
+      internal readonly Rectangle Zone;
+      internal readonly string Token;
+      internal ClickTarget(Rectangle zone,string token){Zone=zone;Token=token;}
+    }
+    volatile ClickTarget browserTarget;
+    volatile ClickTarget pressedTarget;
+    internal bool HasPress {get{return pressedTarget!=null;}}
+    internal PointerWatch(Action<string> onBrowserClick) {
+      callback = OnMouse; browserClick = onBrowserClick;
       new Thread(Run) { IsBackground = true, Name = "DSH overlay pointer" }.Start();
       ready.WaitOne(2000);
     }
@@ -185,22 +194,34 @@ namespace DshTakeover {
       finally { Native.UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
     }
     IntPtr OnMouse(int code, IntPtr message, IntPtr data) {
-      if (code >= 0 && !testFed) Record(message.ToInt32(), data);
+      if (code >= 0 && !testFed && Record(message.ToInt32(), data)) return new IntPtr(1);
       return Native.CallNextHookEx(hook, code, message, data);
     }
-    // MSLLHOOKSTRUCT: pt.x at 0, pt.y at 4, flags at 12 (1 = injected, 2 = injected from a lower integrity level).
-    void Record(int kind, IntPtr data) {
-      if (kind != 0x200) return;
-      int flags=Marshal.ReadInt32(data,12);
+    // Принимаем только пару нажатие/отпускание в зоне кнопки. Остальное окно
+    // остаётся прозрачным для мыши; собственный синтетический ввод DSH пропускаем.
+    bool Record(int kind, IntPtr data) {
+      if (kind != 0x200 && kind != 0x201 && kind != 0x202) return false;
+      int flags=Marshal.ReadInt32(data,12),x=Marshal.ReadInt32(data,0),y=Marshal.ReadInt32(data,4);
       ulong extra=IntPtr.Size==8?unchecked((ulong)Marshal.ReadInt64(data,24)):unchecked((uint)Marshal.ReadInt32(data,20));
-      if((flags&0x03)==1&&extra==(ulong)KeyboardWatch.InputMarker){seen=false;return;}
-      Interlocked.Exchange(ref packed, ((long)Marshal.ReadInt32(data, 0) << 32) | (uint)Marshal.ReadInt32(data, 4));
-      seen = true;
+      if((flags&1)!=0&&extra==(ulong)KeyboardWatch.InputMarker){if(kind==0x200)seen=false;return false;}
+      if(kind==0x200){Interlocked.Exchange(ref packed,((long)x<<32)|(uint)y);seen=true;return false;}
+      var target=browserTarget;
+      if(kind==0x201){pressedTarget=target!=null&&target.Zone.Contains(x,y)?target:null;return pressedTarget!=null;}
+      var pressed=pressedTarget;pressedTarget=null;
+      if(pressed==null)return false;
+      if(target==pressed&&target.Zone.Contains(x,y))browserClick(target.Token);
+      return true;
     }
-    // Tests feed the same parser a hook record built in memory, so no real input is needed.
-    internal void TestFeed(int x, int y, int flags, ulong extra) {
+    // Обновляем снимок для потока мыши, сохраняя его идентичность между кадрами.
+    internal void SetBrowserTarget(Rectangle zone,string token){
+      var old=browserTarget;
+      if(token==""){browserTarget=null;return;}
+      if(old==null||old.Zone!=zone||old.Token!=token)browserTarget=new ClickTarget(zone,token);
+    }
+    // Тесты передают запись в тот же обработчик без реального движения и кликов.
+    internal bool TestFeed(int x, int y, int flags, ulong extra,int kind=0x200) {
       testFed = true; IntPtr data = Marshal.AllocHGlobal(32);
-      try { for (int offset = 0; offset < 32; offset += 4) Marshal.WriteInt32(data, offset, 0); Marshal.WriteInt32(data, 0, x); Marshal.WriteInt32(data, 4, y); Marshal.WriteInt32(data, 12, flags); if(IntPtr.Size==8)Marshal.WriteInt64(data,24,unchecked((long)extra));else Marshal.WriteInt32(data,20,unchecked((int)extra)); Record(0x200, data); }
+      try { for (int offset = 0; offset < 32; offset += 4) Marshal.WriteInt32(data, offset, 0); Marshal.WriteInt32(data, 0, x); Marshal.WriteInt32(data, 4, y); Marshal.WriteInt32(data, 12, flags); if(IntPtr.Size==8)Marshal.WriteInt64(data,24,unchecked((long)extra));else Marshal.WriteInt32(data,20,unchecked((int)extra)); return Record(kind, data); }
       finally { Marshal.FreeHGlobal(data); }
     }
     internal bool Latest(out Native.Point point) {
@@ -393,7 +414,7 @@ namespace DshTakeover {
       Emit(new { kind = "ready", hookActive = keyboard.Active, monitors = displays.Length, pid = System.Diagnostics.Process.GetCurrentProcess().Id });
     }
     void SyncTimer() {
-      bool active = !shuttingDown && (armed || hideAt != DateTime.MaxValue || frames.Count > 0 || pointer != null || progress != null);
+      bool active = !shuttingDown && (armed || hideAt != DateTime.MaxValue || frames.Count > 0 || pointer != null || progress != null || pointerWatch!=null);
       if (active && !timer.Enabled) timer.Start();
       else if (!active && timer.Enabled) timer.Stop();
     }
@@ -515,11 +536,24 @@ namespace DshTakeover {
             lock(keyState){int savedKey=stopKey,savedModifiers=stopModifiers;string savedShortcut=stopShortcut;
             ConfigureShortcut(settings!=null?Get(settings,"progressLockShortcut",""):"");progressKey=stopKey;progressModifiers=stopModifiers;
             stopKey=savedKey;stopModifiers=savedModifiers;stopShortcut=savedShortcut;}
+            progress.SetBrowserToken(enabled&&!preview?Get(command,"browserToken",""):"");
             if(enabled)progress.UpdateProgress(data);
             if(fresh)progress.Show();
             // The adjustment preview unlocks only while it lasts; the saved lock
             // state is untouched unless the user toggles it themselves.
             if(preview)progress.BeginPreview();else if(leavingPreview)progress.EndPreview();
+          }
+        } else if(action=="progress_browser_failed"){
+          if(progress!=null&&progress.BrowserToken==Get(command,"token",""))progress.ShowBrowserFailure();
+        } else if(action=="test_progress_browser_click"&&testMode){
+          TrackProgressPointer();
+          int flags=Get(command,"flags",0);
+          ulong extra=(ulong)Get<long>(command,"extra",flags==1?(long)(ulong)KeyboardWatch.InputMarker:0L);
+          int x=Get(command,"x",0),y=Get(command,"y",0);
+          if(pointerWatch!=null){
+            string phase=Get(command,"phase","");
+            if(phase!="up")consumed=pointerWatch.TestFeed(x,y,flags,extra,0x201);
+            if(phase!="down")consumed=pointerWatch.TestFeed(x,y,flags,extra,0x202)||consumed;
           }
         } else if(action=="test_progress_close"&&testMode){
           if(progress!=null)progress.RequestClose();
@@ -547,7 +581,7 @@ namespace DshTakeover {
           // Existing injected test records default to the plugin's marker.
           testOverlayCursor=new Native.Point(Get(command,"x",0),Get(command,"y",0));
           int flags=Get(command,"hookFlags",-1);
-          if(flags>=0){if(pointerWatch==null)pointerWatch=new PointerWatch();pointerWatch.TestFeed(Get(command,"x",0),Get(command,"y",0),flags,(ulong)Get<long>(command,"extra",(flags&1)!=0?(long)(ulong)KeyboardWatch.InputMarker:0L));}
+          if(flags>=0){if(pointerWatch==null)pointerWatch=WatchPointer();pointerWatch.TestFeed(Get(command,"x",0),Get(command,"y",0),flags,(ulong)Get<long>(command,"extra",(flags&1)!=0?(long)(ulong)KeyboardWatch.InputMarker:0L));}
           TrackProgressPointer();
         } else if(action=="test_progress_backdrop"&&testMode){
           if(progress!=null)progress.ShowTestBackdrop();
@@ -597,6 +631,7 @@ namespace DshTakeover {
           testDisplays=null;nextDisplayPoll=DateTime.MinValue;
         } else if (action != "status") throw new InvalidOperationException("Unknown takeover command");
         ApplyCaptureVisibility();
+        if(action=="progress"||action=="capture_begin"||action=="capture_end")TrackProgressPointer();
         SyncTimer();
         if (testMode || action == "status") {
           Native.Point livePoint; bool liveCursorAvailable=Native.GetCursorPos(out livePoint);
@@ -674,17 +709,28 @@ namespace DshTakeover {
       progressAvailable=false;
       progressCloseWhenIdle=false;
       if(progress!=null){progress.Dispose();progress=null;}
-      if(pointerWatch!=null){pointerWatch.Dispose();pointerWatch=null;}
+      if(pointerWatch!=null){pointerWatch.SetBrowserTarget(Rectangle.Empty,"");if(shuttingDown||!pointerWatch.HasPress){pointerWatch.Dispose();pointerWatch=null;}}
       SyncTimer();
     }
-    // The overlay's lock button answers the user's own pointer only. The hook
-    // runs only while a locked (or hover-unlocked) overlay is on screen.
+    // Событие мыши не ждёт отрисовку, pipe или браузер: передаём его в поток окна.
+    PointerWatch WatchPointer(){
+      return new PointerWatch(token=>{
+        try{dispatcher.BeginInvoke((Action)delegate{if(progress!=null&&progress.Visible&&progress.BrowserToken==token)Emit(new {kind="progress-browser",token=token});});}
+        catch(InvalidOperationException){}
+      });
+    }
+    // Следим за своей кнопкой и за наведением на замок, не меняя hit-test формы.
     void TrackProgressPointer() {
-      if(progress==null||progress.IsDisposed||!progress.IsHandleCreated)return;
-      bool watching=progress.WantsPointer;
-      if(watching&&pointerWatch==null)pointerWatch=new PointerWatch();
+      if(progress==null||progress.IsDisposed||!progress.IsHandleCreated){
+        if(pointerWatch!=null&&!pointerWatch.HasPress){pointerWatch.Dispose();pointerWatch=null;}
+        return;
+      }
+      string token=progress.Visible&&captureDepth==0&&!progressCloseWhenIdle?progress.BrowserToken:"";
+      bool watching=progress.WantsPointer||token!=""||(pointerWatch!=null&&pointerWatch.HasPress);
+      if(watching&&pointerWatch==null)pointerWatch=WatchPointer();
       else if(!watching&&pointerWatch!=null){pointerWatch.Dispose();pointerWatch=null;}
       if(!watching)return;
+      pointerWatch.SetBrowserTarget(progress.RectangleToScreen(progress.BrowserZone),token);
       Native.Point cursor,moved;
       if(testMode&&testOverlayCursor.HasValue)cursor=testOverlayCursor.Value;
       else if(!Native.GetCursorPos(out cursor))return;
@@ -716,7 +762,8 @@ namespace DshTakeover {
     internal bool Locked=true;
     internal double BackgroundOpacity=.6;
     Font bodyFont,headingFont,titleFont,footerFont;
-    string header="",subheader="",bodyText="";
+    string chatTitle="",header="",subheader="",bodyText="";
+    int ChatTitleHeight {get{return chatTitle.Length==0?0:22;}}
     string[] headings=new string[0];
     bool followOutput=true,remoteVisible=true,configuredLocked=true,configured,presenting,draggingThumb,revealedResult,previewUnlocked,hoverUnlocked,hoverBlocked=true,sizing;
     // Resting the pointer on the lock button this long unlocks the window; it
@@ -801,7 +848,18 @@ namespace DshTakeover {
     // True while the user is adjusting the window, which then stays until they are done.
     internal bool Adjusting {get{return hoverUnlocked||sizing||draggingThumb;}}
     Rectangle LockZone {get{return new Rectangle(Width-Px(32),0,Px(32),Px(34));}}
-    Rectangle CloseZone {get{return new Rectangle(Width-Px(60),0,Px(28),Px(34));}}
+    Rectangle CloseZone {get{return new Rectangle(Width-Px(BrowserToken==""?60:88),0,Px(28),Px(34));}}
+    internal Rectangle BrowserZone {get{return new Rectangle(Width-Px(58),Px(6),Px(24),Px(24));}}
+    internal string BrowserToken="";
+    DateTime browserFailureUntil=DateTime.MinValue;
+    bool browserHover;
+    // Не показываем цель и сообщения прошлой вкладки при смене хода.
+    internal void SetBrowserToken(string token){
+      if(BrowserToken==token)return;
+      BrowserToken=token;browserHover=false;browserFailureUntil=DateTime.MinValue;Present();
+    }
+    // Ошибка видна несколько секунд, не заменяя текст действий и результат.
+    internal void ShowBrowserFailure(){browserFailureUntil=DateTime.UtcNow.AddSeconds(3);Present();}
     // The padlock in the top-right corner is the lock button. While the window
     // passes the mouse through, resting the user's own pointer on it for a
     // moment unlocks the window, so it can be moved and resized; once the
@@ -810,6 +868,10 @@ namespace DshTakeover {
     internal void TrackPointer(Native.Point cursor,bool userPointer){
       if(IsDisposed)return;
       var now=DateTime.UtcNow;var at=new Point(cursor.x-Left,cursor.y-Top);
+      bool hover=BrowserToken!=""&&userPointer&&BrowserZone.Contains(at);
+      if(browserHover!=hover||browserFailureUntil!=DateTime.MinValue&&now>=browserFailureUntil){
+        browserHover=hover;if(now>=browserFailureUntil)browserFailureUntil=DateTime.MinValue;Present();
+      }
       if(Locked){
         bool over=LockZone.Contains(at);
         if(hoverBlocked){if(!over)hoverBlocked=false;return;}
@@ -836,7 +898,7 @@ namespace DshTakeover {
     // at its top or bottom edge. A locked window has no footer line.
     void LayoutBody(){
       if(bodyFont==null)return;
-      int top=Px(subheader.Length==0?39:60),lineHeight=LineHeight;
+      int top=Px((subheader.Length==0?39:60)+ChatTitleHeight),lineHeight=LineHeight;
       int available=Math.Max(lineHeight,ClientSize.Height-top-(Locked?Px(8):Px(26)));
       viewport=new Rectangle(Px(12),top,Math.Max(24,ClientSize.Width-Px(36)),Math.Max(1,available/lineHeight)*lineHeight);
       lines.Clear();
@@ -877,7 +939,7 @@ namespace DshTakeover {
       if(m.Msg==0x020a){if(!Locked)ScrollWheel((short)(m.WParam.ToInt64()>>16));m.Result=IntPtr.Zero;return;}
       if(m.Msg==0x02e0){base.WndProc(ref m);RefreshDpi();Present();return;}
       if(m.Msg==0x0231)sizing=true;else if(m.Msg==0x0232)sizing=false;
-      if(m.Msg==0x84){if(Locked){m.Result=new IntPtr(-1);return;}long value=m.LParam.ToInt64();int x=(short)(value&0xffff)-Left,y=(short)((value>>16)&0xffff)-Top;int edge=Px(6);if(x>=Width-Px(60)&&y<Px(34)){m.Result=new IntPtr(1);return;}int hit=y<edge?(x<edge?13:x>=Width-edge?14:12):y>=Height-edge?(x<edge?16:x>=Width-edge?17:15):x<edge?10:x>=Width-edge?11:y<Px(35)?2:1;m.Result=new IntPtr(hit);return;}
+      if(m.Msg==0x84){if(Locked){m.Result=new IntPtr(-1);return;}long value=m.LParam.ToInt64();int x=(short)(value&0xffff)-Left,y=(short)((value>>16)&0xffff)-Top;int edge=Px(6);if(y<Px(34)&&(LockZone.Contains(x,y)||CloseZone.Contains(x,y)||BrowserToken!=""&&BrowserZone.Contains(x,y))){m.Result=new IntPtr(1);return;}int hit=y<edge?(x<edge?13:x>=Width-edge?14:12):y>=Height-edge?(x<edge?16:x>=Width-edge?17:15):x<edge?10:x>=Width-edge?11:y<Px(35+ChatTitleHeight)?2:1;m.Result=new IntPtr(hit);return;}
       base.WndProc(ref m);
     }
     static List<Dictionary<string,object>> Items(Dictionary<string,object> data,string key){
@@ -936,6 +998,7 @@ namespace DshTakeover {
     }
     static string DoneHeaderKey(string step){long n;if(!long.TryParse(step,out n))return "headerDone";long a=Math.Abs(n),m10=a%10,m100=a%100;if(n==1)return "headerDoneOne";if(m10>=2&&m10<=4&&(m100<12||m100>14))return "headerDoneFew";return "headerDone";}
     internal void UpdateProgress(Dictionary<string,object> data){
+      chatTitle=TextValue(data,"chatTitle").Trim();
       string status=TextValue(data,"status");
       string step=TextValue(data,"step");if(step==""||step=="0")step="1";
       long started=Whole(data,"startedAt"),ended=Whole(data,"endedAt");
@@ -976,7 +1039,7 @@ namespace DshTakeover {
         if(reply!=""){head(replyHeading);text.Add(reply);}
       }
       bodyText=text.Count>0?String.Join("\n",text.ToArray()):Words.Get("waiting");headings=heads.ToArray();
-      Content=header+"\n"+subheader+"\n\n"+bodyText;LayoutBody();RevealResult(finished);Present();
+      Content=(chatTitle==""?"":chatTitle+"\n")+header+"\n"+subheader+"\n\n"+bodyText;LayoutBody();RevealResult(finished);Present();
     }
     // A dark halo under light text keeps it readable when a bright page shows
     // through the translucent background.
@@ -997,7 +1060,14 @@ namespace DshTakeover {
         if(lift>0)g.DrawLine(pen,cx-scale*3.5f,cy-scale*2.5f-lift,cx-scale*3.5f,cy-scale*2);
         using(var body=Frame.Rounded(new RectangleF(cx-scale*5.5f,cy-scale*2,scale*11,scale*8),Math.Max(1,scale*1.5f)))g.FillPath(fill,body);
       }
-      if(!Locked){float x=Width-scale*46,y=scale*17.5f,d=scale*4.5f;g.DrawLine(closePen,x-d,y-d,x+d,y+d);g.DrawLine(closePen,x-d,y+d,x+d,y-d);}
+      if(BrowserToken!=""){
+        float x=Width-scale*46,y=scale*18;
+        using(var fill=new SolidBrush(Color.FromArgb(browserHover?92:34,220,229,242)))g.FillEllipse(fill,x-r,y-r,2*r,2*r);
+        g.DrawLines(closePen,new[]{new PointF(x+scale*6,y+scale),new PointF(x+scale*6,y+scale*6),new PointF(x-scale*6,y+scale*6),new PointF(x-scale*6,y-scale*6),new PointF(x-scale,y-scale*6)});
+        g.DrawLines(closePen,new[]{new PointF(x+scale,y-scale*6),new PointF(x+scale*6,y-scale*6),new PointF(x+scale*6,y-scale)});
+        g.DrawLine(closePen,x-scale,y+scale,x+scale*6,y-scale*6);
+      }
+      if(!Locked){float x=Width-scale*(BrowserToken==""?46:74),y=scale*17.5f,d=scale*4.5f;g.DrawLine(closePen,x-d,y-d,x+d,y+d);g.DrawLine(closePen,x-d,y+d,x+d,y-d);}
     }
     Bitmap DrawSurface(){
       var image=new Bitmap(Math.Max(1,Width),Math.Max(1,Height),PixelFormat.Format32bppPArgb);
@@ -1007,13 +1077,22 @@ namespace DshTakeover {
         using(var fg=new SolidBrush(Color.FromArgb(255,246,247,250)))using(var muted=new SolidBrush(Color.FromArgb(245,185,198,216)))using(var shadow=new SolidBrush(Color.FromArgb(150,0,0,0)))using(var pen=new Pen(Color.FromArgb(235,203,216,232),Px(1.3f)))using(var format=(StringFormat)StringFormat.GenericTypographic.Clone()){
           format.FormatFlags|=StringFormatFlags.NoWrap|StringFormatFlags.MeasureTrailingSpaces;format.Trimming=StringTrimming.EllipsisCharacter;
           float halo=Math.Max(1f,scale*.75f);
-          Shadowed(g,header,titleFont,fg,shadow,new RectangleF(Px(12),Px(10),Math.Max(10,Width-Px(Locked?52:68)),Px(24)),format,halo);
+          int titleSpace=BrowserToken!=""?104:chatTitle!=""?76:Locked?52:68;
+          if(chatTitle!="")Shadowed(g,chatTitle,titleFont,fg,shadow,new RectangleF(Px(12),Px(10),Math.Max(10,Width-Px(titleSpace)),Px(24)),format,halo);
+          Shadowed(g,header,titleFont,chatTitle==""?fg:muted,shadow,new RectangleF(Px(12),Px(10+ChatTitleHeight),Math.Max(10,Width-Px(chatTitle==""?titleSpace:24)),Px(24)),format,halo);
           DrawButtons(g,pen);
-          if(subheader!="")Shadowed(g,subheader,footerFont,muted,shadow,new RectangleF(Px(12),Px(36),Math.Max(10,Width-Px(24)),Px(21)),format,halo);
+          if(subheader!="")Shadowed(g,subheader,footerFont,muted,shadow,new RectangleF(Px(12),Px(36+ChatTitleHeight),Math.Max(10,Width-Px(24)),Px(21)),format,halo);
           var clip=g.Save();g.SetClip(viewport);int first=scrollY/LineHeight,last=Math.Min(lines.Count,(scrollY+viewport.Height)/LineHeight+1);
           for(int i=first;i<last;i++){var line=lines[i];Font font=line.heading?headingFont:bodyFont;Brush brush=line.heading?muted:fg;float x=viewport.X,y=viewport.Y+i*LineHeight-scrollY;g.DrawString(line.text,font,shadow,new PointF(x+halo,y+halo),format);g.DrawString(line.text,font,brush,new PointF(x,y),format);}
           g.Restore(clip);
           if(!Locked)Shadowed(g,Words.Get(hoverUnlocked?"hintUnlocked":previewUnlocked?"hintPreview":"hintAdjust"),footerFont,muted,shadow,new RectangleF(Px(12),Height-Px(22),Math.Max(10,Width-Px(24)),Px(20)),format,halo);
+          if(browserHover||browserFailureUntil!=DateTime.MinValue){
+            string hint=Words.Get(browserFailureUntil!=DateTime.MinValue?"browserFocusFailed":"browserFocus");
+            int width=Math.Min(Width-Px(12),(int)Math.Ceiling(g.MeasureString(hint,footerFont).Width)+Px(16));
+            var box=new RectangleF(Width-width-Px(6),Px(37+ChatTitleHeight),width,Px(22));
+            using(var shape=Frame.Rounded(box,Px(5)))using(var fill=new SolidBrush(Color.FromArgb(245,44,52,66)))g.FillPath(fill,shape);
+            Shadowed(g,hint,footerFont,fg,shadow,new RectangleF(box.X+Px(7),box.Y+Px(4),box.Width-Px(14),box.Height),format,halo);
+          }
         }
         // The translucent scrollbar appears only when there is more to read.
         if(MaxScroll>0){
@@ -1031,7 +1110,7 @@ namespace DshTakeover {
     internal void ScrollLines(int count){ScrollTo(scrollY+count*LineHeight);}
     internal void ScrollWheel(int delta){wheelRemainder+=delta;int notches=wheelRemainder/120;wheelRemainder%=120;if(notches!=0){int n=SystemInformation.MouseWheelScrollLines;ScrollTo(scrollY-notches*(n<0?viewport.Height:Math.Max(1,n)*LineHeight));}}
     internal int TestHitAt(int x,int y){return Native.SendMessage(Handle,0x0084,IntPtr.Zero,new IntPtr(((Top+y)&0xffff)<<16|((Left+x)&0xffff))).ToInt32();}
-    internal void TestCloseClick(){Native.SendMessage(Handle,0x0201,new IntPtr(1),new IntPtr((Px(18)<<16)|(Width-Px(46))));}
+    internal void TestCloseClick(){var zone=CloseZone;Native.SendMessage(Handle,0x0201,new IntPtr(1),new IntPtr((Px(18)<<16)|(zone.Left+zone.Width/2)));}
     internal void TestLockClick(){Native.SendMessage(Handle,0x0201,new IntPtr(1),new IntPtr((Px(18)<<16)|(Width-Px(18))));}
     internal void TestResizeRedraw(bool enabled){SetStyle(ControlStyles.ResizeRedraw,enabled);}
     internal void TestDpi(float next){testScale=next;RefreshDpi();Present();}

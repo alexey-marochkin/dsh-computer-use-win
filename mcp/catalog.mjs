@@ -16,6 +16,7 @@ export const TOOL_CATALOG = Object.freeze([
   {name:'focus',uiOrder:5,group:'windows',input:true},
   {name:'invoke',uiOrder:6,group:'windows',input:true,backgroundFirst:true},
   {name:'set_value',uiOrder:7,group:'windows',input:true,backgroundFirst:true},
+  {name:'fill_saved_password',uiOrder:9,group:'windows',backgroundFirst:true,interruptible:true},
   {name:'activate_window',uiOrder:2,group:'windows',input:true},
   {name:'wait',uiOrder:1,group:'other',readOnly:true,quiet:'always',interruptible:true},
   {name:'ocr',uiOrder:5,group:'observe',lite:true,readOnly:true,quiet:'read',interruptible:true},
@@ -34,6 +35,18 @@ export const INPUT_ACTIONS = new Set(TOOL_CATALOG.filter(tool=>tool.input).map(t
 export const BACKGROUND_FIRST = new Set(TOOL_CATALOG.filter(tool=>tool.backgroundFirst).map(tool=>tool.name));
 export const INTERRUPTIBLE_ACTIONS = new Set(TOOL_CATALOG.filter(tool=>tool.interruptible).flatMap(tool=>[tool.name,tool.backend??tool.name]));
 const byAction = new Map(TOOL_CATALOG.flatMap(tool=>[[tool.name,tool],...(tool.backend?[[tool.backend,tool]]:[])]));
+
+export const BROWSER_TOOL_PREFIX = 'browser_';
+export const BROWSER_TOOL_ACTIONS = new Map([
+  ['list_tabs', 'list_windows'], ['activate_tab', 'activate_window'], ['close_tab', 'close_window'],
+  ...['snapshot', 'accessibility_tree', 'screenshot', 'find', 'element_info', 'click', 'double_click', 'move', 'drag',
+    'scroll', 'type_text', 'keypress', 'focus', 'invoke', 'set_value', 'fill_saved_password', 'wait_for', 'batch'].map(action => [action, action])
+].map(([name, action]) => [BROWSER_TOOL_PREFIX + name, action]));
+
+// Сопоставляет имя браузерного инструмента с общим действием для политик и индикатора.
+export function browserToolAction(name) {
+  return BROWSER_TOOL_ACTIONS.get(String(name ?? '').replace(/^mcp__wincu__/, ''));
+}
 
 export const ELEMENT_ID = /^(?:web:)?(t[0-9a-z]+):(\d+|address)$/;
 export const NEW_TAB = /^(?:(b[0-9a-z]+):)?new-tab$/;

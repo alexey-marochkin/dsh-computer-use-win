@@ -12,7 +12,7 @@ for(const entry of ['mcp','scripts','package.json'])await cp(new URL('../'+entry
 const peers=path.join(pluginRoot,'node_modules/@deepseek-ai');await mkdir(peers,{recursive:true});
 for(const name of ['schemastery','cosmokit','dsh-mcp-client'])await symlink(path.dirname(require.resolve('@deepseek-ai/'+name+'/package.json')),path.join(peers,name),'junction');
 const adapterFile=path.join(pluginRoot,'mcp/dsh-plugin.mjs');
-await writeFile(adapterFile,(await readFile(adapterFile,'utf8')).replace('installHostPolicy(ctx, runtime);','globalThis.wcuPolicyFixture=installHostPolicy(ctx, runtime);'));
+await writeFile(adapterFile,(await readFile(adapterFile,'utf8')).replace('const {clearPasswordGrants} = installHostPolicy(ctx, runtime);','const {clearPasswordGrants} = globalThis.wcuPolicyFixture=installHostPolicy(ctx, runtime);'));
 const uploadFixture=path.join(root,'upload.txt');await writeFile(uploadFixture,'fixture');
 const marker=path.join(root,'dispatch.json');
 await writeFile(path.join(pluginRoot,'scripts/windows-uia.ps1'),`param([switch]$Persistent)
@@ -36,17 +36,17 @@ ctx.provide('sandboxPolicy',{resolve:()=>({mode:sandboxMode,workspaceRoot:root})
 try{await ctx.plugin(await load('@deepseek-ai/dsh-tool-executor-native'));}catch(error){if(error.code!=='MODULE_NOT_FOUND')throw error;}
 const agent={ctx};
 const execute=async(args,action='launch_app')=>{
- const name='mcp__wincu__windows_computer_use_'+action,id='policy-'+Date.now(),signal=new AbortController().signal;
+ const name='mcp__wincu__'+(action.startsWith('browser_')?action:'windows_computer_use_'+action),id='policy-'+Date.now(),signal=new AbortController().signal;
  if(typeof tools.setExecutor==='function')return (await tools.execute({calls:[{id,name,arguments:JSON.stringify(args)}],agent,signal})).results[0].result;
  return tools.execute({callId:id,name,arguments:args,agent,signal});
 };
 const text=result=>JSON.stringify(result);
 try{
  const adapter=await import(pathToFileURL(path.join(pluginRoot,'mcp/dsh-plugin.mjs')));await ctx.plugin(adapter,{toolPreset:'full',indicatorEnabled:false,progressOverlayEnabled:false});
- const deadline=Date.now()+30000;while(tools.schemas().length!==26){if(Date.now()>deadline)throw Error('Bridge did not register');await new Promise(r=>setTimeout(r,50));}
- const pendingPort=await execute({elementId:'new-tab',value:'http://127.0.0.1:9876/'},'set_value');assert.match(text(pendingPort),/POLICY_UNAVAILABLE/);
+ const deadline=Date.now()+30000;while(!tools.schemas().some(tool=>tool.name==='mcp__wincu__browser_set_value')){if(Date.now()>deadline)throw Error('Bridge did not register the browser tools');await new Promise(r=>setTimeout(r,50));}
+ const pendingPort=await execute({elementId:'new-tab',value:'http://127.0.0.1:9876/'},'browser_set_value');assert.match(text(pendingPort),/POLICY_UNAVAILABLE/);
  webServer.port=9876;await new Promise(r=>setTimeout(r,350));
- const hostAddress=await execute({elementId:'new-tab',value:'http://127.0.0.1:9876/'},'set_value');assert.match(text(hostAddress),/POLICY_DENIED/);await assert.rejects(readFile(marker),{code:'ENOENT'});
+ const hostAddress=await execute({elementId:'new-tab',value:'http://127.0.0.1:9876/'},'browser_set_value');assert.match(text(hostAddress),/POLICY_DENIED/);await assert.rejects(readFile(marker),{code:'ENOENT'});
  const args={target:'fixture.exe',arguments:'approved argument'};
  const rejected=await execute(args);assert.match(text(rejected),/user rejected/);assert.equal(asks.length,1);
  await assert.rejects(readFile(marker),{code:'ENOENT'});
@@ -67,7 +67,7 @@ try{
  const restricted=await execute(fullArgs);assert.match(text(restricted),/user rejected/);assert.equal(asks.length,4);
  approvalPolicy='ask';delete agent.session;
  globalThis.wcuPolicyFixture.disposePreExecute();const dispatchedBefore=await readFile(marker,'utf8');
- for(const [action,input]of [['launch_app',args],['set_value',{elementId:'new-tab',value:pathToFileURL(uploadFixture).href}],['set_value',{elementId:'tfixture:1',value:uploadFixture}],['set_value',{elementId:'bfixture:connect',value:'connect'}]]){
+ for(const [action,input]of [['launch_app',args],['browser_set_value',{elementId:'new-tab',value:pathToFileURL(uploadFixture).href}],['browser_set_value',{elementId:'tfixture:1',value:uploadFixture}],['browser_set_value',{elementId:'bfixture:connect',value:'connect'}]]){
   const result=await execute(input,action);assert.match(text(result),/APPROVAL_REQUIRED/);assert.equal(await readFile(marker,'utf8'),dispatchedBefore);
  }undoLater();assert.equal(asks.length,4);
  const report={fullAccessSkipsPrompt:true,restrictedNeverStillAsks:true,missingPreExecuteFailsClosed:true,laterHostDenialPreserved:true,passed:true,hostVersion:require('@deepseek-ai/dsh/package.json').version,bridgeVersion:require('@deepseek-ai/dsh-mcp-client/package.json').version,rejectedNoDispatch:true,cancelledNoDispatch:true,allowedThroughRealMcpSdk:true,forgedCredentialDenied:true,lateHostPortProtected:true,physicalInputSent:false,root};

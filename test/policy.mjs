@@ -52,6 +52,14 @@ assert.equal(consumeGrant(grant,'launch_app',{...args,arguments:'changed'},key,n
 assert.equal(consumeGrant(grant,'launch_app',args,'wrong',new Map(),now),false);
 assert.equal(consumeGrant(grant,'set_value',args,key,new Map(),now),false);
 assert.equal(consumeGrant(grant,'launch_app',args,key,new Map(),now+120001),false);
+const browserArgs={elementId:'new-tab',value:pathToFileURL(file).href};
+const browserName='mcp__wincu__browser_set_value';
+assert.equal(classifyOperation(browserName,browserArgs).kind,'ask');
+assert.throws(()=>assertOperation('browser_set_value',browserArgs),/APPROVAL_REQUIRED/);
+const browserGrant=mintGrant(browserName,browserArgs,key,now),browserUsed=new Map();
+assert.equal(consumeGrant(browserGrant,'windows_computer_use_set_value',browserArgs,key,browserUsed,now),false);
+assert.equal(consumeGrant(browserGrant,'browser_set_value',browserArgs,key,browserUsed,now),true);
+assert.equal(consumeGrant(browserGrant,'browser_set_value',browserArgs,key,browserUsed,now),false);
 const ledger=path.join(root,'approval-grants.json');
 const persistentGrant=mintGrant('launch_app',args,key,now);
 assert.equal(consumeGrant(persistentGrant,'launch_app',args,key,new Map(),now,ledger),true);

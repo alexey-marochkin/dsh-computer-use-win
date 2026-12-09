@@ -8,6 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import { BROWSER_TOOL_ACTIONS, TOOL_NAMES, LITE_TOOL_NAMES } from '../mcp/catalog.mjs';
+const fullCount = TOOL_NAMES.length + BROWSER_TOOL_ACTIONS.size - 2; // Без двух имён защищённого заполнения.
+const liteCount = LITE_TOOL_NAMES.length + [...BROWSER_TOOL_ACTIONS.values()].filter(name => LITE_TOOL_NAMES.includes(name)).length;
 const modules = process.argv[2];
 if (!modules) throw new Error('Pass the installed DSH node_modules directory');
 const require = createRequire(path.join(modules, '../package.json'));
@@ -48,12 +51,12 @@ const fiber=ctx.plugin(adapter,raw);entry={id:1,options:{id:'mcp-dsh-computer-us
 const until=async test=>{const deadline=Date.now()+30000;while(!await test()){if(Date.now()>deadline)throw Error('Host integration condition timed out; fixture='+root);await new Promise(r=>setTimeout(r,40))}};
 try {
   await fiber;
-  await until(()=>tools.schemas().length===26);
+  await until(()=>tools.schemas().length===fullCount);
   await until(()=>settings.describe().some(x=>x.ns===entry.options.id&&x.autoGenerate===false));
   const row=settings.describe().find(x=>x.ns===entry.options.id);
   assert.ok(row,'Modern DSH must expose the plugin Config form');
   assert.equal(row.autoGenerate,false,'Use the purpose-built settings page');
-  assert.equal(row.value.enabledTools.length,26,'Even legacy profiles default to all tools until a selection is saved');
+  assert.equal(row.value.enabledTools.length,TOOL_NAMES.length,'Even legacy profiles default to all tools until a selection is saved');
   // #74: the overlay follows the DSH interface language, which the real settings
   // service exposes as the `locale` entry's preference; a change is announced
   // with settings/document-updated. No choice means the system locale.
@@ -154,25 +157,25 @@ try {
   await settings.update(entry.options.id,{stopShortcut:''});
   await until(async()=>JSON.parse(await readFile(liveFile,'utf8')).stopShortcut==='');
   await settings.update(entry.options.id,{toolPreset:'custom',enabledTools:['screenshot','wait']});
-  await until(()=>tools.schemas().length===2);
+  await until(()=>tools.schemas().length===3 && tools.schemas().some(tool=>tool.name==='mcp__wincu__browser_screenshot'));
   assert.equal(JSON.parse(await readFile(editor.documentPath,'utf8')).enabledTools.length,2);
   await settings.update(entry.options.id,{enabledTools:[]});
   await until(()=>tools.schemas().length===0);
   await assert.rejects(settings.update(entry.options.id,{enabledTools:['unknown']}));
   assert.deepEqual(settings.describe().find(x=>x.ns===entry.options.id).value.enabledTools,[]);
   await settings.update(entry.options.id,{enabledTools:row.value.enabledTools});
-  await until(()=>tools.schemas().length===26);
+  await until(()=>tools.schemas().length===fullCount);
   await settings.update(entry.options.id,{toolPreset:'custom',enabledTools:['wait']});
   await until(()=>tools.schemas().length===1);
   await settings.update(entry.options.id,{toolPreset:'lite'});
-  await until(()=>tools.schemas().length===12);
+  await until(()=>tools.schemas().length===liteCount);
   await settings.update(entry.options.id,{toolPreset:'full'});
-  await until(()=>tools.schemas().length===26);
+  await until(()=>tools.schemas().length===fullCount);
   assert.deepEqual(settings.describe().find(x=>x.ns===entry.options.id).value.enabledTools,['wait'],'Changing a preset must preserve the custom list');
   await settings.update(entry.options.id,{toolPreset:'custom'});
   await until(()=>tools.schemas().length===1);
   await settings.update(entry.options.id,{toolPreset:'full',enabledTools:row.value.enabledTools});
-  await until(()=>tools.schemas().length===26);
+  await until(()=>tools.schemas().length===fullCount);
   for (const key of ['browserFirst','browserVisible']) {
     assert.equal(settings.describe().find(x=>x.ns===entry.options.id).value[key],true);
     await settings.update(entry.options.id,{[key]:false});
@@ -203,7 +206,7 @@ try {
   await manage({operation:'enable',names:['wait','health']});
   await until(()=>tools.schemas().length===3);
   await manage({operation:'enable',names:['*']});
-  await until(()=>tools.schemas().length===26);
+  await until(()=>tools.schemas().length===fullCount);
   // Restart a fresh official bridge from the persisted settings, not runtime state.
   const restarted=new Context();
   restarted.provide('systemPrompt',{tools(){return ()=>{}},section(){return ()=>{}},getSectionOrder(){return 0}});
@@ -220,13 +223,13 @@ try {
   await manage({operation:'reset'});
   await until(()=>tools.schemas().length===1);
   await settings.update(entry.options.id,{toolPreset:'full'});
-  await until(()=>tools.schemas().length===26);
+  await until(()=>tools.schemas().length===fullCount);
   await settings.update(entry.options.id,{toolPreset:'lazy'});
   await until(()=>tools.schemas().length===1);
   await settings.update(entry.options.id,{toolPreset:'custom',enabledTools:['wait']});
   await until(()=>tools.schemas().length===1&&tools.schemas()[0].name.endsWith('windows_computer_use_wait'));
   await settings.update(entry.options.id,{toolPreset:'full'});
-  await until(()=>tools.schemas().length===26);
+  await until(()=>tools.schemas().length===fullCount);
   await assert.rejects(settings.update(entry.options.id,{toolPreset:'unknown'}));
   assert.equal(fiber.uid,originalFiber,'Tool changes keep the adapter owner while refreshing its bridge');
   await settings.update(entry.options.id,{resumeToken:1,previewToken:1});
@@ -234,7 +237,7 @@ try {
   const settingsMatrix=process.env.WCU_TEST_ALL_SETTINGS==='1'
     ?await (await import('./settings-matrix.mjs')).runSettingsMatrix({settings,namespace:entry.options.id,liveFile,documentPath:editor.documentPath,until,root}):undefined;
   const report={passed:true,hostVersion:require('@deepseek-ai/dsh/package.json').version,bridgeVersion:require('@deepseek-ai/dsh-mcp-client/package.json').version,
-    namespace:entry.options.id,settingsMatrix,volatileSettings:true,liveDisplayConfig:true,toolSelectionReload:[26,2,0,26],presetReload:[1,12,26,1,26,1,26,1,1,26],lazyPresetPersistence:true,lazyWorkerRestart:true,lazyDynamicRegistry:[1,3,26,1,2,1],customSelectionPreserved:true,allToolsDefault:true,toolSelectionPersistence:true,invalidToolRejected:true,
+    namespace:entry.options.id,settingsMatrix,volatileSettings:true,liveDisplayConfig:true,toolSelectionReload:[fullCount,3,0,fullCount],presetReload:[1,liteCount,fullCount,1,fullCount,1,fullCount,1,1,fullCount],lazyPresetPersistence:true,lazyWorkerRestart:true,lazyDynamicRegistry:[1,3,fullCount,1,2,1],customSelectionPreserved:true,allToolsDefault:true,toolSelectionPersistence:true,invalidToolRejected:true,
     remoteVisibilityPersistence:true,remoteVisibilityLiveConfig:true,previewAndResumeSignals:true,cursorIndicatorPersistence:true,cursorIndicatorLiveConfig:true,shortcutPersistence:true,shortcutValidation:true,shortcutClear:true,lockedConfigWriteRetried:true,existingUserProfilesModified:false,physicalInputSent:false,profileFixture:root};
   await writeFile(path.join(root,'results.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 } finally {await ctx.fiber.dispose();process.env.TEMP=previousTemp;process.env.TMP=previousTmp;}

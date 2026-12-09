@@ -9,17 +9,28 @@ import { DEFAULT_SETTINGS } from '../mcp/settings.mjs';
 const root = await mkdtemp(path.join(os.tmpdir(), 'wcu-progress-'));
 const activityFile = path.join(root, 'activity.json'), configFile = path.join(root, 'settings.json');
 const handlers = {}, disposers = [];
-const ctx = { on: (name, fn) => { handlers[name] = fn; }, effect: fn => disposers.push(fn()), logger: { error: error => { throw error; } } };
+const titles = new Map(), sessions = new Map();
+const services = { sessionTitle: { get: session => titles.get(session) }, sessions };
+const ctx = { get: name => services[name], on: (name, fn) => { handlers[name] = fn; }, effect: fn => disposers.push(fn()), logger: { error: error => { throw error; } } };
 let contentSettings={...DEFAULT_SETTINGS};
 // The overlay follows the language the host reports; these checks read Chinese.
 let uiLocale='zh-CN';
 installActivity(ctx, activityFile,{lingerMs:1500,getSettings:()=>contentSettings,getLocale:()=>uiLocale,summaryOptions:{initialDelayMs:0,request:async()=> 'Fixture summary: reading the page.'}});
-const session = { id: 'fixture-a' }, agent = { session, phase: { kind: 'running', turn: 7 } };
+const chat = { id: 'fixture-chat' };
+const session = { id: 'fixture-a', header: { origin: 'subagent', parentSession: chat.id } }, agent = { session, phase: { kind: 'running', turn: 7 } };
+sessions.set(chat.id, chat);
+titles.set(chat, { title: 'Проверка формы' });
+titles.set(session, { title: 'Задача подагента' });
 atomicJson(configFile, { ...DEFAULT_SETTINGS, progressOverlayEnabled: true, indicatorEnabled: false, cursorIndicatorEnabled: false });
-const control = new TakeoverControl({ activityFile, configFile, testMode: true });
+const browserClicks = [];
+let visibleBrowser;
+const control = new TakeoverControl({ activityFile, configFile, testMode: true,
+  browserButton: key => visibleBrowser?.key === key ? visibleBrowser.token : '',
+  onBrowserClick: token => { browserClicks.push(token); return true; } });
 control.layoutFile=path.join(root,'overlay-layout.json');
 control.disabledForTest = false;
 const event = (type, data, who = session) => handlers['session/event'](who, { type, data: { turn: 7, ...data } });
+const chatTitle = 'Проверка формы — заголовок, который не поместится целиком в узком окне';
 const wait = async predicate => { const until = Date.now() + 5000; do { await new Promise(r => setTimeout(r, 100)); await control.sync(); const value = await control.command('status'); if (predicate(value)) return value; } while (Date.now() < until); throw Error('Progress overlay did not update'); };
 try {
   const initial = await control.command('status');
@@ -35,8 +46,34 @@ try {
   assert.equal(status.foreground, initial.foreground, 'Progress window must not activate');
   assert.ok(status.progressContent.includes('Fixture reasoning'));
   assert.ok(!status.progressContent.includes('OTHER_SESSION_SECRET'));
+  assert.match(status.progressContent, /^Проверка формы\nDSH · /);
+  event('session/title', { title: 'Другой чат' }, { id: 'other' });
+  event('session/title', { title: 'Подагент переименован' });
+  await control.sync();
+  assert.match((await control.command('status')).progressContent, /^Проверка формы\nDSH · /);
+  titles.set(chat, { title: chatTitle });
+  event('session/title', { title: chatTitle }, chat);
+  status = await wait(value => value.progressContent.startsWith(chatTitle + '\nDSH · '));
+  const state = JSON.parse(await readFile(activityFile,'utf8'));
+  visibleBrowser = { key: JSON.stringify([state.sessionId,state.turn,state.startedAt]), token: 'browser-a' };
+  status = await wait(value => value.progressVisible && value.pointerWatchActive);
+  const hit = {x:status.progressBounds.x+status.progressBounds.width-46*status.progressReading.dpiScale, y:status.progressBounds.y+18*status.progressReading.dpiScale};
+  for(const flags of [1,3]){
+    const injected=await control.command('test_progress_browser_click',{...hit,flags,extra:0x44534857});
+    assert.equal(injected.consumed,false,'Agent input must pass through the locked overlay');
+  }
+  assert.deepEqual(browserClicks,[],'Showing the button and simulated agent clicks never switch windows');
+  assert.equal((await control.command('test_progress_browser_click',{x:hit.x-100,y:hit.y})).consumed,false);
+  assert.equal((await control.command('test_progress_browser_click',{...hit,phase:'down'})).consumed,true);
+  visibleBrowser.token='browser-b';await control.sync();
+  assert.equal((await control.command('test_progress_browser_click',{...hit,phase:'up'})).consumed,true);
+  assert.deepEqual(browserClicks,[],'A click cannot transfer to another tab between press and release');
+  assert.equal((await control.command('test_progress_browser_click',{...hit,flags:1,extra:0})).consumed,true);
+  await wait(()=>browserClicks.length===1);
+  assert.deepEqual(browserClicks,['browser-b']);
+  assert.equal((await control.command('status')).progressClickThrough,true,'The browser button does not unlock the window');
   const artifact = path.join(root, 'progress-preview.png');
-  await control.command('test_render_progress', { path: artifact, content: status.progressContent });
+  await control.command('test_render_progress', { path: artifact });
   contentSettings={...DEFAULT_SETTINGS,progressOverlayMode:'summary'};
   status=await wait(value=>value.progressContent.includes('Fixture summary: reading the page.'));
   assert.ok(status.progressContent.includes('AI 总结'));
@@ -46,7 +83,7 @@ try {
   assert.equal(JSON.parse(await readFile(activityFile,'utf8')).locale,'zh');
   uiLocale='en-US';
   status=await wait(value=>value.progressContent.includes('AI summary'));
-  assert.ok(status.progressContent.startsWith('DSH · Step 3 · ')&&!/[一-鿿]/.test(status.progressContent),status.progressContent.slice(0,120));
+  assert.ok(status.progressContent.startsWith(chatTitle + '\nDSH · Step 3 · ')&&!/[一-鿿]/.test(status.progressContent),status.progressContent.slice(0,120));
   await control.command('test_render_progress',{path:path.join(root,'progress-summary-preview-en.png'),content:status.progressContent});
   uiLocale='zh-CN';
   status=await wait(value=>value.progressContent.includes('AI 总结'));
@@ -107,6 +144,7 @@ try {
   // Opening from DSH settings works with the normal overlay switch off, and closing the preview writes no setting change.
   atomicJson(configFile,{...geometry,progressOverlayEnabled:false,progressPreviewToken:1});
   status=await wait(value=>value.progressVisible);
+  assert.ok(status.progressContent.startsWith('DSH · '), 'The settings preview shows no chat name');
   assert.equal(status.progressLocked,false);assert.equal(status.armed,false);
   const layoutBeforePreviewClose=await readFile(control.layoutFile,'utf8');
   await control.command('test_progress_close');await wait(value=>!value.progressVisible);
@@ -115,9 +153,15 @@ try {
   await wait(value => value.progressVisible);
   // The finished state stays briefly so the result can be read, then goes.
   handlers['session/event'](session,{type:'turn/end',data:{turn:8}});
-  status = await wait(value => value.progressVisible && value.progressContent.startsWith('DSH · 已完成'));
+  status = await wait(value => value.progressVisible && value.progressContent.startsWith(chatTitle + '\nDSH · 已完成'));
   assert.ok(status.progressContent.includes('Fixture reply.'), 'The final reply stays readable after the turn ends');
   assert.equal(status.armed, false, 'The lingering result holds no stop key');
+  const nextChat = { id: 'fixture-b', header: { parentSession: chat.id } };
+  titles.set(nextChat, { title: 'Отдельный чат' });
+  await handlers['tools/execute']({ name: 'mcp__wincu__windows_computer_use_wait', agent: { session: nextChat, phase: { kind: 'running', turn: 1 } } }, async () => true);
+  status = await wait(value => value.progressContent?.startsWith('Отдельный чат\nDSH · '));
+  assert.ok(!status.progressContent.includes(chatTitle), 'A new owner replaces the old title, even when created as a fork');
+  handlers['session/event'](nextChat,{type:'turn/end',data:{turn:1}});
   await wait(value => !value.progressVisible);
   console.log(JSON.stringify({ passed: true, hostChunkContract: 'agent/assistant-stream frames and legacy assistant/chunk', sessionIsolation: true, boundedText: true, noActivation: true, clickThrough: true, noStopHookArmed: true, liveToggle: true, endCleanup: true, finishedStateLingers: true, opacitySizePosition:true, lockShortcut:true, nativeLayoutEvents:true, turnScopedClose:true, previewClosePreservesSetting:true, settingsPreviewOpener:true, artifact, root }));
 } finally { await control.close(); for (const dispose of disposers) dispose?.(); }

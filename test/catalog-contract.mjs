@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {TOOL_CATALOG,TOOL_NAMES,LITE_TOOL_NAMES,INPUT_ACTIONS,isQuietCall,toolAnnotations} from '../mcp/catalog.mjs';
 import {McpTestClient} from './mcp-test-client.mjs';
-assert.equal(TOOL_NAMES.length,26);assert.equal(new Set(TOOL_NAMES).size,26);assert.equal(LITE_TOOL_NAMES.length,12);
+assert.equal(TOOL_NAMES.length,27);assert.equal(new Set(TOOL_NAMES).size,27);assert.equal(LITE_TOOL_NAMES.length,12);
 assert(LITE_TOOL_NAMES.includes('screenshot'));
 const backend=await readFile(new URL('../scripts/windows-uia.ps1',import.meta.url),'utf8');
 const guard=backend.match(/if \(\$Action -in @\(([^)]+)\) -or \(Get-Prop \$inputObject 'activate'/);
@@ -22,11 +22,11 @@ for(const mode of ['full','lite']){
  const client=new McpTestClient(process.execPath,[path.resolve(import.meta.dirname,'../mcp/server.mjs')],{env});
  try{
   await client.init();const {tools}=await client.request('tools/list');
-  assert.deepEqual(tools.map(x=>x.name.slice('windows_computer_use_'.length)).sort(),[...(mode==='full'?TOOL_NAMES:LITE_TOOL_NAMES)].sort());
+  assert.deepEqual(tools.map(x=>x.name.slice('windows_computer_use_'.length)).sort(),[...(mode==='full'?TOOL_NAMES.filter(name=>name!=='fill_saved_password'):LITE_TOOL_NAMES)].sort());
   for(const tool of tools){
    assert.deepEqual(tool.annotations,toolAnnotations(tool.name));
    assert.equal(tool.annotations.readOnlyHint,TOOL_CATALOG.find(x=>tool.name.endsWith('_'+x.name)).readOnly===true);
   }
  }finally{client.close()}
 }
-console.log(JSON.stringify({passed:true,tools:26,lite:12,oneActionCatalog:true,nativeActionParity:true,annotations:true,classificationCases:cases.length}));
+console.log(JSON.stringify({passed:true,tools:27,lite:12,oneActionCatalog:true,nativeActionParity:true,annotations:true,classificationCases:cases.length}));

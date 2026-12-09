@@ -38,6 +38,8 @@ const zh = {
   hintUnlocked: '拖标题移动 · 边缘缩放 · 移开后自动锁定',
   hintPreview: '拖标题移动 · 边缘缩放 · 点 × 完成调整',
   hintAdjust: '拖标题移动 · 边缘缩放 · 滚动查看',
+  browserFocus: '切换到浏览器窗口',
+  browserFocusFailed: '无法切换到浏览器窗口',
   // Step names: [page, window] for tools that act on either.
   labels: {
     snapshot: ['读取页面内容', '读取窗口内容'], accessibility_tree: ['读取界面结构'], list_windows: ['查找浏览器或窗口'],
@@ -77,6 +79,7 @@ const zh = {
   approveLaunchArgs: '允许带参数启动以下程序吗？\n{0}\n参数：{1}',
   approveOpenFile: '允许在浏览器中读取这个本地文件吗？\n{0}',
   approveUpload: '允许将以下本地文件交给网页吗？\n{0}',
+  approvePasswordFill: '是否允许 DSH 在当前聊天中从此文件填入密码并提交此页面的登录表单，无需再次确认？若浏览器已自动填入密码，DSH 可不读取文件而提交表单。重启浏览器后授权仍有效。更换网址或文件请新建聊天。\n页面：{0}\n文件：{1}',
   approveConnectBrowser: '允许连接你当前正在使用的浏览器，并按标签页授权读取或操作页面吗？',
   approveUserTab: '允许读取和操作你当前浏览器中的以下标签页吗？\n{0}'
 };
@@ -114,6 +117,8 @@ const en = {
   hintUnlocked: 'Drag title to move · edges to resize · locks on leave',
   hintPreview: 'Drag title to move · edges to resize · click × when done',
   hintAdjust: 'Drag title to move · edges to resize · scroll to read',
+  browserFocus: 'Switch to browser window',
+  browserFocusFailed: 'Could not switch to browser',
   labels: {
     snapshot: ['Read the page', 'Read the window'], accessibility_tree: ['Read the UI structure'], list_windows: ['Find a browser or window'],
     find: ['Find on the page', 'Find in the window'], element_info: ['Inspect an element'], click: ['Click on the page', 'Click'], double_click: ['Double-click'],
@@ -148,6 +153,7 @@ const en = {
   approveLaunchArgs: 'Allow launching this application with arguments?\n{0}\nArguments: {1}',
   approveOpenFile: 'Allow opening this local file in the browser?\n{0}',
   approveUpload: 'Allow sending these local files to the web page?\n{0}',
+  approvePasswordFill: 'Allow DSH to fill from this file and submit this page’s sign-in form without a separate confirmation in this chat? If the browser already autofilled the password, DSH can submit without reading the file. The approval survives browser restarts. Start a new chat for a different URL or file.\nPage: {0}\nFile: {1}',
   approveConnectBrowser: 'Allow connecting to your current browser? Each existing tab still requires approval before access.',
   approveUserTab: 'Allow accessing and acting on this tab in your browser?\n{0}'
 };
@@ -185,6 +191,8 @@ const ru = {
   hintUnlocked: 'Перетащите заголовок · края меняют размер · уберите мышь — окно заблокируется',
   hintPreview: 'Перетащите заголовок · края — размер · × — готово',
   hintAdjust: 'Тяните заголовок, чтобы сдвинуть · края — размер · колесо — прокрутка',
+  browserFocus: 'Перейти в окно браузера',
+  browserFocusFailed: 'Не удалось переключить окно',
   labels: {
     snapshot: ['Прочитать страницу', 'Прочитать окно'],
     accessibility_tree: ['Прочитать структуру интерфейса'],
@@ -238,6 +246,7 @@ const ru = {
   approveLaunchArgs: 'Разрешить запуск этого приложения с аргументами?\n{0}\nАргументы: {1}',
   approveOpenFile: 'Разрешить открытие этого локального файла в браузере?\n{0}',
   approveUpload: 'Разрешить передачу этих локальных файлов на веб-страницу?\n{0}',
+  approvePasswordFill: 'Разрешить на весь текущий чат подстановку пароля из этого файла и отправку формы входа по указанному адресу без отдельного подтверждения? Если браузер уже подставил пароль, DSH может отправить форму без чтения файла. Разрешение действует после перезапуска браузера. Для другого адреса или файла нужен новый чат.\nСтраница: {0}\nФайл: {1}',
   approveConnectBrowser: 'Разрешить подключение к вашему текущему браузеру? Для доступа к каждой открытой вкладке потребуется отдельное разрешение.',
   approveUserTab: 'Разрешить чтение и действия на этой вкладке вашего браузера?\n{0}'
 };
@@ -274,7 +283,7 @@ export function indicatorText(text, locale) {
 export const HELPER_KEYS = Object.freeze(['indicatorDefault', 'stopHint', 'headerWorking', 'headerDone', 'headerDoneOne', 'headerDoneFew', 'headerFailed', 'headerStopped', 'took',
   'statusThinking', 'statusActing', 'statusReplying', 'statusStopped', 'statusWorking', 'stepHeading', 'stepActions', 'listSeparator', 'actionError',
   'summaryResult', 'summaryStep', 'summaryUnavailable', 'summarizingResult', 'summarizing', 'thinkingHeading', 'replyHeading', 'waiting',
-  'image', 'imageNamed', 'hintUnlocked', 'hintPreview', 'hintAdjust']);
+  'image', 'imageNamed', 'hintUnlocked', 'hintPreview', 'hintAdjust', 'browserFocus', 'browserFocusFailed']);
 const cachedHelperStrings = new Map();
 export function helperStrings(locale) {
   const key = overlayLocale(locale);

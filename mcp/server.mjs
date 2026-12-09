@@ -10,9 +10,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { TakeoverControl, STOPPED, IN_WSL, linuxPath, windowsEnv, windowsScript, DEFAULT_POWERSHELL } from './takeover.mjs';
 import { TOOL_NAMES,LITE_TOOL_NAMES,normalizeEnabledTools,browserRoutingInstructions } from './settings.mjs';
 import { BrowserLane } from './browser.mjs';
-import { isBrowserCall,isQuietCall,BACKGROUND_FIRST,INTERRUPTIBLE_ACTIONS,INPUT_ACTIONS,toolAnnotations } from './catalog.mjs';
+import { BROWSER_TOOL_ACTIONS, ELEMENT_ID, NEW_TAB, USER_CONNECT, isBrowserCall, isQuietCall, BACKGROUND_FIRST, INTERRUPTIBLE_ACTIONS, INPUT_ACTIONS, toolAnnotations } from './catalog.mjs';
 import { assertOperation, collectApprovalRequirements, consumeGrant } from './policy.mjs';
 const usedApprovalGrants = new Map();
+const passwordTool = 'windows_computer_use_fill_saved_password';
+const startupSettings = JSON.parse(process.env.WCU_SETTINGS_JSON || '{}');
 const SESSION_INPUT_MARKER = '0x' + (((randomBytes(4).readUInt32BE(0) & 0x7fffffff) || 0x44534857) >>> 0).toString(16);
 process.env.WCU_INPUT_MARKER ||= SESSION_INPUT_MARKER;
 
@@ -434,6 +436,15 @@ const tools = [
     }
   },
   {
+    name: passwordTool,
+    description: 'Fill a password from the approved DPAPI file and optionally submit its sign-in form. One approval per chat.',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['browserTab','elementId','pageUrl','credentialFile'], properties: {
+      ...browserTabProperty, elementId: {type:'string', pattern:'^t[0-9a-z]+:[0-9]+$', description:'Password field in the top-level page.'},
+      pageUrl: {type:'string', minLength:1, maxLength:1024}, credentialFile: {type:'string', minLength:1, maxLength:1024},
+      submitElementId: {type:'string', pattern:'^t[0-9a-z]+:[0-9]+$', description:'For a user-requested sign-in, the submit button of the same form. Omit for fill only.'}
+    } }
+  },
+  {
     name: "windows_computer_use_activate_window",
     description: "Bring a top-level window to the foreground by title substring, process id, or native HWND. A minimized window is restored first; the result then says restored:true, and window describes the window after the call. If Windows leaves it minimized, activated is false and a warning says so. This tool always activates its target; the shared activate flag cannot suppress it. With browserTab, bring that tab to the front of its browser window.",
     inputSchema: {
@@ -564,6 +575,7 @@ const conciseDescriptions = {
   focus: 'Focus a UIA element.',
   invoke: 'Invoke/toggle/select/expand a UIA element in background (optional click fallback).',
   set_value: 'Set value in background (focus moves only in some apps: focus first if Enter must follow); page IDs fill fields; <tab>:address navigates; new-tab opens background tab.',
+  fill_saved_password: 'Fill from an approved DPAPI file and optionally submit its sign-in form. Confirms one HTTPS page and file per chat.',
   activate_window: 'Bring target window to foreground; restores a minimized one (restored:true).',
   wait: 'Pause briefly before next observation.',
   ocr: 'Read visible text via OCR; a literal query returns only matching lines; word x/y are SCREEN coordinates.',
@@ -599,6 +611,8 @@ function compactSchema(schema, key) {
   }
   return result;
 }
+const prefix = 'windows_computer_use_';
+const splitBrowserTools = process.env.WCU_SPLIT_BROWSER_TOOLS === '1';
 const toolByName = new Map(tools.map(tool => [tool.name, tool]));
 const compactedToolByName = new Map(tools.map(tool => [tool.name, {
   name: tool.name,
@@ -606,28 +620,95 @@ const compactedToolByName = new Map(tools.map(tool => [tool.name, {
   description: conciseDescriptions[tool.name.slice('windows_computer_use_'.length)],
   inputSchema: compactSchema(tool.inputSchema),
 }]));
+const browserSpecs = {
+  list_tabs: ['List browser tabs and their IDs. Does not launch a browser or request attachment to the user’s browser.'],
+  snapshot: ['Read a tab’s page outline and optionally capture its viewport.', 'browserTab maxNodes includeScreenshot maxWidth'],
+  accessibility_tree: ['Read a tab’s page outline with element IDs.', 'browserTab maxNodes'],
+  screenshot: ['Capture the tab viewport for visual inspection or CSS pixel coordinates.', 'browserTab maxWidth'],
+  find: ['Find matching text or controls in the page outline; returns page element IDs.', 'browserTab query controlType maxResults'],
+  element_info: ['Inspect a page element’s text, value, link and bounds.', 'elementId'],
+  click: ['Click a page element, or CSS viewport x/y with browserTab.', 'elementId browserTab x y button'],
+  double_click: ['Double-click a page element, or CSS viewport x/y with browserTab.', 'elementId browserTab x y button'],
+  move: ['Hover a page element, or CSS viewport x/y with browserTab.', 'elementId browserTab x y'],
+  drag: ['Drag along CSS viewport points in a Chromium tab.', 'browserTab path button'],
+  scroll: ['Scroll a tab or page element, optionally at CSS viewport x/y.', 'elementId browserTab x y deltaX deltaY'],
+  type_text: ['Type into the focused field in a tab.', 'text browserTab'],
+  keypress: ['Send a key chord to the page. Enter/Escape answer an open JavaScript dialog.', 'keys browserTab'],
+  focus: ['Focus a page element.', 'elementId'],
+  invoke: ['Activate a page element, like a click.', 'elementId'],
+  set_value: ['Fill a page field; use new-tab to open a URL or <tab>:address to navigate.', 'elementId value'],
+  fill_saved_password: [conciseDescriptions.fill_saved_password, 'browserTab elementId pageUrl credentialFile submitElementId'],
+  activate_tab: ['Select a Chromium tab only when requested by the user.', 'browserTab'],
+  close_tab: ['Close a browser tab; the page may ask for confirmation.', 'browserTab'],
+  wait_for: ['Wait for literal text or an element to appear or disappear in a tab.', 'browserTab condition query controlType appear timeoutMs intervalMs'],
+  batch: ['Run planned actions in one Chromium tab; stops on error, navigation, dialog or new tab.', 'browserTab timeoutMs steps']
+};
+const browserDefinitions = new Map(), desktopDefinitions = new Map();
+const browserNameByAction = new Map([...BROWSER_TOOL_ACTIONS].map(([name, action]) => [action, name]));
+if (splitBrowserTools) {
+  for (const [name, action] of BROWSER_TOOL_ACTIONS) {
+    const base = compactedToolByName.get(prefix + action);
+    const [description, keys = ''] = browserSpecs[name.slice('browser_'.length)];
+    const properties = Object.fromEntries(keys.split(' ').filter(Boolean).map(key => [key, base.inputSchema.properties[key]]));
+    if (properties.query) properties.query = { type: 'string', description: 'Literal text to match in the page.' };
+    if (properties.browserTab) properties.browserTab = { type: 'string', pattern: '^t[0-9a-z]+$', description: 'Tab ID from browser_list_tabs or a page result.' };
+    if (properties.elementId && action !== 'fill_saved_password') {
+      properties.elementId = { type: 'string', pattern: action === 'set_value'
+        ? `(?:${ELEMENT_ID.source})|(?:${NEW_TAB.source})|(?:${USER_CONNECT.source})`
+        : '^(?:web:)?t[0-9a-z]+:[0-9]+$', description: 'Page element ID from a browser observation.' };
+    }
+    if (action === 'wait_for') properties.condition = { type: 'string', enum: ['text', 'element'], default: 'text' };
+    const required = [...new Set([...(base.inputSchema.required ?? []), ...(properties.browserTab && !properties.elementId ? ['browserTab'] : []), ...(action === 'element_info' ? ['elementId'] : [])])];
+    browserDefinitions.set(name, { name, description, annotations: base.annotations,
+      inputSchema: { type: 'object', additionalProperties: false, ...(required.length && { required }), properties } });
+    const desktopProperties = { ...base.inputSchema.properties };
+    delete desktopProperties.browserTab;
+    const desktopDescription = {
+      list_windows: 'List native top-level Windows windows, including minimized windows.',
+      snapshot: 'Capture a Windows screenshot and a bounded UI Automation tree.',
+      accessibility_tree: 'Read a bounded Windows UI Automation tree (partial tree does not prove absence).',
+      screenshot: 'Capture a Windows window or screen; SCREEN = origin + pixels / imageScale.',
+      element_info: 'Inspect a UI Automation element or screen point.',
+      click: 'Click a Windows UI Automation element or screen point. Coordinate input may bring the window forward.',
+      set_value: 'Set a value in a Windows UI Automation control in the background.'
+    }[action] ?? base.description;
+    desktopDefinitions.set(base.name, { ...base, description: desktopDescription, inputSchema: { ...base.inputSchema, properties: desktopProperties } });
+  }
+}
 const toolMode = process.env.WCU_TOOL_MODE || 'full';
 if (!['lite', 'full', 'lazy'].includes(toolMode)) throw new Error('WCU_TOOL_MODE must be lite, full or lazy');
-const prefix = 'windows_computer_use_';
 const discoveryName = prefix + 'tools';
 const liteNames = LITE_TOOL_NAMES.filter(name=>name!=='tools');
 if (JSON.stringify([...TOOL_NAMES].sort()) !== JSON.stringify([...tools.map(tool=>tool.name.slice(prefix.length)),'tools'].sort())) throw new Error('Tool settings catalogue does not match the MCP tool definitions');
 const configuredSelection = process.env.WCU_ENABLED_TOOLS === undefined ? null : normalizeEnabledTools(JSON.parse(process.env.WCU_ENABLED_TOOLS));
-const selectionMode = toolMode === 'lazy' ? 'lazy' : configuredSelection === null ? toolMode : configuredSelection.length === TOOL_NAMES.length ? 'full' : 'custom';
-const allowedTools = new Set((configuredSelection ?? TOOL_NAMES).map(name=>prefix+name));
+const passwordAvailable = startupSettings.browserProtectedPassword === true && startupSettings.browserVisible !== false && startupSettings.browserApp !== 'firefox' && !!process.env.WCU_APPROVAL_SECRET;
+const supportedNames = TOOL_NAMES.filter(name=>prefix+name!==passwordTool||passwordAvailable);
+const selectionMode = toolMode === 'lazy' ? 'lazy' : configuredSelection === null ? toolMode : supportedNames.every(name=>configuredSelection.includes(name)) ? 'full' : 'custom';
+const allowedTools = new Set((configuredSelection ?? TOOL_NAMES).filter(name=>supportedNames.includes(name)).map(name=>prefix+name));
 if (toolMode === 'lazy' && !allowedTools.has(discoveryName)) throw new Error('Lazy startup requires tools in WCU_ENABLED_TOOLS');
-const initialNames = toolMode === 'lazy' ? [discoveryName] : configuredSelection ? configuredSelection.map(name=>prefix+name) : [...(toolMode === 'lite' ? liteNames : tools.map(tool => tool.name.slice(prefix.length))).map(name => prefix + name),discoveryName];
+const toolSelection = toolMode === 'lazy' ? [discoveryName] : configuredSelection ? [...allowedTools] : (toolMode === 'lite' ? [...liteNames.map(name=>prefix+name),discoveryName] : [...allowedTools]);
+// Связывает публичные имена с прежними ключами разрешений в настройках.
+const namesForAction = name => {
+  const browserName = browserNameByAction.get(name.slice(prefix.length));
+  if (!splitBrowserTools || !browserName) return [name];
+  return name === passwordTool ? [browserName] : [browserName, name];
+};
+const initialNames = toolSelection.flatMap(namesForAction);
 const enabledTools = new Set(initialNames);
+const publicTools = new Map(tools.flatMap(tool => namesForAction(tool.name).map(name => [name,
+  browserDefinitions.get(name) ?? desktopDefinitions.get(name) ?? compactedToolByName.get(name)
+])));
+const settingsName = name => splitBrowserTools && BROWSER_TOOL_ACTIONS.has(name) ? prefix + BROWSER_TOOL_ACTIONS.get(name) : name;
 // Models infer what a server can do from the names of its tools. A Lazy startup
 // advertises the management entry alone, so no capability name is left to infer
 // from. MCP instructions are the channel for that statement: DSH publishes them
 // as a system-prompt section attributed to this server.
-const capabilityInstructions = 'Windows Computer Use reads and operates Windows apps (window lists, UI Automation, screenshots, OCR, input, window management). Tools start unloaded: call windows_computer_use_tools with operation "enable" and needed names (or ["*"] for all allowed tools), or "describe" for full arguments. Prefer UIA elements over screen coordinates, then observe again to verify. Chromium browser pages also run in background via browserTab (listed under browserLane in list_windows).';
+const capabilityInstructions = 'Windows Computer Use reads and operates Windows apps (window lists, UI Automation, screenshots, OCR, input, window management). Tools start unloaded: call windows_computer_use_tools with operation "enable" and needed names (or ["*"] for all allowed tools), or "describe" for full arguments. Prefer UIA elements over screen coordinates, then observe again to verify.' + (splitBrowserTools ? ' Enable browser_list_tabs, browser_set_value and other browser_* tools by their full raw names for page tasks.' : ' Chromium browser pages also run in background via browserTab (listed under browserLane in list_windows).');
 // A Custom checklist that allows no desktop tool must not claim the capability:
 // enabling one is refused, and saying otherwise contradicts the user's setting.
 const managementOnly = initialNames.length === 1 && initialNames[0] === discoveryName
   && [...allowedTools].some(name => name !== discoveryName);
-const routingInstructions = browserRoutingInstructions(process.env.WCU_SETTINGS_JSON ? JSON.parse(process.env.WCU_SETTINGS_JSON) : {}, [...allowedTools].map(name => name.slice(prefix.length)));
+const routingInstructions = browserRoutingInstructions(startupSettings, [...allowedTools].map(name => name.slice(prefix.length)), splitBrowserTools);
 const desktopInstructions = allowedTools.has(prefix+'keypress') ? '\n\nExcel: select an exact range with Ctrl+G and enter its address in the observed Go To dialog, not a worksheet cell or formula bar. For Ribbon key tips use one keypress with keys and thenKeys, e.g. keys:["alt","h"], thenKeys:[["o"],["w"]] opens Column Width without returning focus between chords; type a value such as the width only after the dialog is observed, since keys sent while a key tip did not engage land in the cell. Prefer numeric column widths or AutoFit to dragging boundaries. For long text, set bounded widths, enable Wrap Text in Format Cells > Alignment, then AutoFit Row Height; inspect the saved result.' : '';
 const serverInstructions = [...allowedTools].some(name => name !== discoveryName)
   ? (managementOnly ? capabilityInstructions + '\n\n' : '') + routingInstructions + desktopInstructions : undefined;
@@ -641,15 +722,17 @@ const discoveryTool = {
   // Desktop tools carry their own capability names. A management-only startup
   // advertises this entry alone, so the name "tools" no longer tells the model
   // that the machine can be read and operated — state the capability first.
-  description: (toolMode === 'lazy' ? 'Lazy startup: ' : '') + (managementOnly ? 'reads and operates real Windows apps (UI Automation, screenshots, OCR, input, windows); enable tools before desktop use. ' : '') + 'List capabilities; describe reads one full schema; enable/disable accepts names or ["*"] for all allowed desktop tools; reset restores startup selection.',
+  description: splitBrowserTools
+    ? 'List, describe, enable or disable browser_* and Windows desktop tools. In Lazy mode enable the relevant tools first; reset restores the startup selection.'
+    : (toolMode === 'lazy' ? 'Lazy startup: ' : '') + (managementOnly ? 'reads and operates real Windows apps (UI Automation, screenshots, OCR, input, windows); enable tools before desktop use. ' : '') + 'List capabilities; describe reads one full schema; enable/disable accepts names or ["*"] for all allowed desktop tools; reset restores startup selection.',
   inputSchema: { type: 'object', additionalProperties: false, properties: {
     operation: { type: 'string', enum: ['list','describe','enable','disable','reset'], default: 'list' },
-    names: { type: 'array', maxItems: TOOL_NAMES.length, items: { type: 'string' } }
+    names: { type: 'array', maxItems: splitBrowserTools ? publicTools.size + 1 : TOOL_NAMES.length, items: { type: 'string' } }
   } }
 };
+// Публикует две схемы для одного действия, не меняя сохранённый список разрешений.
 function advertisedTools() {
-  const list = [];
-  for (const tool of tools) if (enabledTools.has(tool.name)) list.push(compactedToolByName.get(tool.name));
+  const list = [...publicTools.values()].filter(tool => enabledTools.has(tool.name));
   if (enabledTools.has(discoveryName)) list.push(discoveryTool);
   return list;
 }
@@ -657,18 +740,23 @@ function manageTools(args) {
   args = validateArguments(discoveryTool.inputSchema, args);
   const requested = args.names || [];
   if (requested.includes('*') && (!['enable','disable'].includes(args.operation) || requested.length !== 1)) throw new Error('INVALID_ARGUMENTS: use ["*"] alone with enable or disable');
-  const names = requested[0] === '*' ? tools.filter(tool=>allowedTools.has(tool.name)).map(tool=>tool.name) : [...new Set(requested.map(name => name.startsWith(prefix) ? name : prefix + name))];
+  const names = requested[0] === '*' ? [...publicTools.keys()].filter(name => allowedTools.has(settingsName(name))) : [...new Set(requested.flatMap(name => {
+    if (splitBrowserTools && (BROWSER_TOOL_ACTIONS.has(name) || name.startsWith(prefix))) return [name];
+    const publicNames = namesForAction(name.startsWith(prefix) ? name : prefix + name);
+    return args.operation === 'describe' ? [publicNames.at(-1)] : publicNames;
+  }))];
   // Resolve every name before mutation, so one typo cannot partially change
   // the client's advertised list. Management is available only if selected.
   const definitions = names.map(name => {
-    const tool = toolByName.get(name);
+    const tool = splitBrowserTools ? publicTools.get(name) : toolByName.get(name);
     if (!tool) throw new Error(`Unknown tool: ${name}`);
     return tool;
   });
   let result;
   if (args.operation === 'list') {
-    result = { mode: selectionMode, ...(adapterNotices ? { notices: adapterNotices } : {}), tools: tools.map(tool => ({
-      name: tool.name.slice(prefix.length), description: conciseDescriptions[tool.name.slice(prefix.length)], enabled: enabledTools.has(tool.name), available: allowedTools.has(tool.name)
+    result = { mode: selectionMode, ...(adapterNotices ? { notices: adapterNotices } : {}), tools: [...publicTools.values()].map(tool => ({
+      name: splitBrowserTools ? tool.name : tool.name.slice(prefix.length), description: tool.description,
+      enabled: enabledTools.has(tool.name), available: allowedTools.has(settingsName(tool.name))
     })) };
   } else if (args.operation === 'describe') {
     if (definitions.length !== 1) throw new Error('INVALID_ARGUMENTS: describe requires exactly one name');
@@ -676,7 +764,7 @@ function manageTools(args) {
   } else {
     if (args.operation === 'reset' && names.length) throw new Error('INVALID_ARGUMENTS: reset takes no names');
     if (args.operation !== 'reset' && !requested.length) throw new Error('INVALID_ARGUMENTS: enable/disable requires names');
-    if (args.operation === 'enable' && names.some(name=>!allowedTools.has(name))) throw new Error('TOOL_DISABLED_IN_SETTINGS: Change the user-selected tools in Settings > Computer Use (设置 > 电脑操控 in the Chinese interface) before enabling this tool.');
+    if (args.operation === 'enable' && names.some(name=>!allowedTools.has(settingsName(name)))) throw new Error('TOOL_DISABLED_IN_SETTINGS: Change the user-selected tools in Settings > Computer Use (设置 > 电脑操控 in the Chinese interface) before enabling this tool.');
     const before = [...enabledTools].sort().join(',');
     if (args.operation === 'reset') {
       enabledTools.clear(); for (const name of initialNames) enabledTools.add(name);
@@ -781,11 +869,35 @@ const backendWaiters = new Map(); // id -> {resolve, reject, timer, proc}
 const pendingToolCalls = new Map(); // MCP request id -> {proc}
 const retiringBackends = new WeakSet();
 const interruptibleActions = INTERRUPTIBLE_ACTIONS;
-const takeover = new TakeoverControl({ powershell, config: process.env.WCU_SETTINGS_JSON ? JSON.parse(process.env.WCU_SETTINGS_JSON) : {}, onStop(error) {
-  for (const request of pendingToolCalls.values()) { request.takeoverError = error.message; request.stoppedByUser = error.message === STOPPED; cancelBackendRequest(request); }
-} });
-
 const browserLane = new BrowserLane();
+const readPasswordSettings = async () => {
+  await takeover.sync();
+  return takeover.config;
+};
+// Пока пароль может быть виден, не допускаем чтение ни через CDP, ни через UIA/OCR.
+let protectedTab;
+browserLane.beginProtectedWrite = (tab, request) => {
+  if ((protectedTab && !browserLane.protectedTabClosed(protectedTab)) || pendingToolCalls.size !== 1 || request.cancelled) return false;
+  tab.protectedPasswordWrite = true;
+  protectedTab = tab;
+  return true;
+};
+browserLane.releaseProtectedWrite = tab => {
+  if (protectedTab !== tab) return;
+  tab.protectedPasswordWrite = false;
+  protectedTab = undefined;
+};
+let browserTarget;
+// Токен связывает нажатие с той вкладкой и тем ходом, которые окно показывало в момент щелчка.
+const browserButton = turnKey => browserTarget?.turnKey === turnKey && browserLane.canShowTabWindow(browserTarget.tab) ? browserTarget.token : '';
+const takeover = new TakeoverControl({ powershell, config: startupSettings, browserButton,
+  onBrowserClick: token => browserLane.showTabWindow(browserTarget.tab, async () => {
+    await takeover.sync();
+    return !takeover.closed && takeover.config.progressOverlayEnabled && browserButton(takeover.browserTurnKey) === token;
+  }),
+  onStop(error) {
+    for (const request of pendingToolCalls.values()) { request.takeoverError = error.message; request.stoppedByUser = error.message === STOPPED; cancelBackendRequest(request); }
+  } });
 // A tab DSH works in keeps its badge until the host ends the operation series.
 browserLane.seriesActive = () => takeover.seriesHeld && !takeover.paused;
 
@@ -793,16 +905,38 @@ browserLane.seriesActive = () => takeover.seriesHeld && !takeover.paused;
 // the pointer, the keyboard and the foreground. They take a quiet lease: it
 // honours a stopped series and holds settings reconnects, but shows no screen
 // indicator and arms no global Esc. DSH's stop button cancels them.
+// Получает вкладки без запуска Windows UIA и без активации окон.
+async function listBrowserTabs(request) {
+  await takeover.begin({ quiet: true });
+  try {
+    if (browserLane.disabled) throw new Error('BROWSER_LANE_UNAVAILABLE: the browser lane is disabled.');
+    const result = await browserLane.annotateWindows({});
+    if (request?.cancelled) throw new Error('COMPUTER_USE_CANCELLED');
+    result.browserLane.use = 'Pass a listed tab ID to browser_* tools.' + (allowedTools.has(prefix + 'set_value') ? ' Use browser_set_value with elementId "new-tab" to open a URL.' : '');
+    if (result.browserLane.attachUser) {
+      result.browserLane.attachUser.instruction = result.browserLane.attachUser.instruction.replace('set_value', 'browser_set_value');
+    }
+    return { content: [{ type: 'text', text: safeJson(result) }] };
+  } finally { await takeover.end({ quiet: true }); }
+}
+
+// Выполняет браузерное действие с тихой арендой до завершения и очистки результата.
 async function runBrowser(action, args, request) {
-  let acquired = false;
+  let acquired = false, turnKey;
   const prepared = takeoverSetup.then(async () => {
     if (request?.cancelled) throw new Error(request.stoppedByUser ? STOPPED : 'COMPUTER_USE_CANCELLED');
     await takeover.begin({ quiet: true }); acquired = true;
+    turnKey = takeover.seriesHeld ? takeover.browserTurnKey : null;
   });
   takeoverSetup = prepared.catch(() => {});
   try {
     await prepared;
-    const result = await browserLane.run(action, args, request);
+    const result = await browserLane.run(action, args, request, tab => {
+      if (!turnKey || turnKey !== takeover.browserTurnKey || request?.cancelled) return;
+      if (browserTarget?.turnKey === turnKey && browserTarget.tab === tab) return;
+      browserTarget = tab ? { tab, turnKey, token: randomUUID() } : undefined;
+      void takeover.sync().catch(error => takeover.presentationError(error));
+    });
     const boundary = `wcu_untrusted_${randomBytes(16).toString('hex')}`;
     const sanitizeBoundary = value => String(value ?? '').replaceAll(boundary, '[redacted-boundary]');
     result.meta.pageContentBoundary = boundary;
@@ -1083,11 +1217,15 @@ function validateActionArguments(actionName, args) {
   }
 }
 
-async function callTool(name, args, request) {
+// Выбирает канал по публичному имени до выполнения, оставляя внутренние шаги пакета на общей схеме.
+async function callTool(name, args, request, internal = false) {
+  if (protectedTab && !browserLane.protectedTabClosed(protectedTab)) throw Error('PASSWORD_BROWSER_GUARDED: check the sign-in result or cancel in the DSH browser, then close that tab manually. Do not retry or use desktop observation.');
   if (batchOwner && batchOwner !== request) throw new Error('COMPUTER_USE_BUSY: A batch is in progress; wait for its result.');
-  if (!allowedTools.has(name) && TOOL_NAMES.includes(name.slice(prefix.length))) throw new Error('TOOL_DISABLED_IN_SETTINGS: This tool is disabled by the user in Settings > Computer Use (设置 > 电脑操控 in the Chinese interface).');
+  const canonical = settingsName(name);
+  if (!allowedTools.has(canonical) && (name === discoveryName || toolByName.has(canonical))) throw new Error('TOOL_DISABLED_IN_SETTINGS: This tool is disabled by the user in Settings > Computer Use (设置 > 电脑操控 in the Chinese interface).');
   if (name === discoveryName) return manageTools(args);
-  const definition = toolByName.get(name);
+  const split = splitBrowserTools && !internal;
+  const definition = split ? publicTools.get(name) : toolByName.get(name);
   if (!definition) throw new Error(`Unknown tool: ${name}`);
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error('INVALID_ARGUMENTS: arguments must be an object');
   const suppliedApproval = args._wcuApproval;
@@ -1098,14 +1236,30 @@ async function callTool(name, args, request) {
     if (!consumeGrant(suppliedApproval, name, args, process.env.WCU_APPROVAL_SECRET, usedApprovalGrants,Date.now(),process.env.WCU_APPROVAL_LEDGER)) throw Error('WCU_POLICY_DENIED: invalid, expired or already used approval grant.');
     if (request) request.approvalGrants = collectApprovalRequirements(name, args, process.env);
   }
-  assertOperation(name, args, { env: process.env, grants: request?.approvalGrants });
-  if (!batchPrevalidated.has(args)) args = validateArguments(definition.inputSchema, args);
-  if (name === 'windows_computer_use_batch') return runBatch(args, request);
-  const actionName = name.replace("windows_computer_use_", "");
-  const browser = isBrowserCall(args);
+  const browserName = browserNameByAction.get(canonical.slice(prefix.length));
+  const browserOnly = split && BROWSER_TOOL_ACTIONS.has(name);
+  if (split) {
+    if (!browserOnly && isBrowserCall(args)) throw new Error(`INVALID_ARGUMENTS: desktop tools do not accept page targets; use ${browserName || 'browser_*'}.`);
+    args = validateArguments(definition.inputSchema, args);
+    if (browserOnly && canonical !== prefix + 'list_windows' && !isBrowserCall(args)) {
+      throw new Error('INVALID_ARGUMENTS: specify browserTab or a page elementId.');
+    }
+  }
+  if (canonical === passwordTool) {
+    if (!split) args = validateArguments(definition.inputSchema, args);
+    const passwordSettings = await readPasswordSettings();
+    assertOperation(name, args, { env: {...process.env,passwordSettings}, grants: request?.approvalGrants });
+    request.getPasswordSettings = readPasswordSettings;
+  } else {
+    assertOperation(name, args, { env: process.env, grants: request?.approvalGrants });
+    if (!split && !batchPrevalidated.has(args)) args = validateArguments(definition.inputSchema, args);
+  }
+  if (browserOnly && canonical === prefix + 'list_windows') return listBrowserTabs(request);
+  if (canonical === prefix + 'batch') return runBatch(args, request, browserOnly);
+  const actionName = canonical.slice(prefix.length);
   validateActionArguments(actionName, args);
-  if (browser) return runBrowser(actionName === "accessibility_tree" ? "tree" : actionName, args, request);
-  switch (name) {
+  if (browserOnly || (!split && isBrowserCall(args))) return runBrowser(actionName === 'accessibility_tree' ? 'tree' : actionName, args, request);
+  switch (canonical) {
     case "windows_computer_use_launch_app": {
       const launchKey = `${String(args.target ?? '').trim().toLowerCase()}\0${String(args.arguments ?? '').trim()}`;
       const launchApproved = request?.approvalGrants?.launches?.has(launchKey) === true || process.env.WCU_ALLOW_LAUNCH_ARGUMENTS === '1' || String(process.env.WCU_ALLOWED_LAUNCH_PROGRAMS??'').split('|').some(target=>target.trim().toLowerCase()===args.target.toLowerCase());
@@ -1125,7 +1279,9 @@ async function callTool(name, args, request) {
       return observationText("tree", args, request);
     case "windows_computer_use_list_windows": {
       const result = await runBackend("list_windows", args, undefined, request);
-      try { await browserLane.annotateWindows(result); } catch (error) { result.browserLane = { error: error.message }; }
+      if (!splitBrowserTools) {
+        try { await browserLane.annotateWindows(result); } catch (error) { result.browserLane = { error: error.message }; }
+      }
       return { content: [{ type: "text", text: safeJson(result) }] };
     }
     case "windows_computer_use_find":
@@ -1262,7 +1418,8 @@ const batchPrevalidated = new WeakSet();
 // so typing that adds or clears such a mark is not navigation.
 const withoutUnsavedMark = title => String(title ?? '').replace(/^\s*[*●•]+\s*|\s*[*●•]+\s*$/g, '').replace(/\s[*●•](?=\s)/g, '');
 const textData = result => { try { return JSON.parse(result.content?.find(part => part.type === 'text')?.text); } catch { return null; } };
-async function runBatch(args, request) {
+// Заранее проверяет все шаги и удерживает исходную вкладку или окно до конца пакета.
+async function runBatch(args, request, browserOnly) {
   if (batchOwner) throw new Error('COMPUTER_USE_BUSY: Another batch is running.');
   const target = Object.fromEntries(['browserTab','windowTitle','processId','nativeWindowHandle','activate'].filter(key => args[key] !== undefined).map(key => [key,args[key]]));
   if (!target.browserTab && !target.windowTitle && !target.processId && !target.nativeWindowHandle) throw new Error('INVALID_ARGUMENTS: batch needs one explicit window target or browserTab.');
@@ -1282,7 +1439,8 @@ async function runBatch(args, request) {
     const combined = step.action === 'wait' ? { ...step.arguments } : { ...inherited, ...step.arguments };
     if (target.browserTab && !Object.hasOwn(definition.inputSchema.properties,'browserTab')) delete combined.browserTab;
     if (target.browserTab && step.action !== 'wait' && !isBrowserCall(combined)) throw new Error('INVALID_ARGUMENTS: this browser batch action needs a page element ID; page coordinates cannot become desktop input.');
-    const validated = validateArguments(definition.inputSchema, combined);
+    const schema = browserOnly && step.action !== 'wait' ? browserDefinitions.get(browserNameByAction.get(step.action)).inputSchema : definition.inputSchema;
+    const validated = validateArguments(schema, combined);
     validateActionArguments(step.action, validated);
     if (target.browserTab || step.action === 'wait') batchPrevalidated.add(validated);
     return { name, action: step.action, args: validated };
@@ -1319,7 +1477,17 @@ async function runBatch(args, request) {
       // Native actions stay pinned to the originally resolved HWND.
       if (!target.browserTab && step.action !== 'wait') step.args.nativeWindowHandle = Number(nativeHandle);
       let result;
-      try { result = await callTool(step.name, step.args, request); }
+      try {
+        if (browserOnly && step.action === 'wait') {
+          const until = Math.min(Date.now() + step.args.milliseconds, deadline, batchDeadline);
+          while (!request.cancelled && !takeover.paused && Date.now() < until) {
+            await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.min(50, until - Date.now()))));
+          }
+          if (request.cancelled || takeover.paused) { stopReason = 'cancelled'; break; }
+          if (Date.now() >= Math.min(deadline, batchDeadline)) { stopReason = 'deadline'; break; }
+          result = { content: [{ type: 'text', text: '{"verification":"observed"}' }] };
+        } else result = await callTool(step.name, step.args, request, true);
+      }
       catch (error) { steps.push({ index: index + 1, action: step.action, ok: false, error: error.message }); stopReason = request.cancelled ? 'cancelled' : 'error'; break; }
       const data = textData(result);
       const summary = { index: index + 1, action: step.action, ok: result.isError !== true, verification: data?.verification ?? 'sent' };
@@ -1358,7 +1526,7 @@ async function runBatch(args, request) {
         const previousDeadline = request.deadlineMs;
         request.deadlineMs = batchDeadline;
         try {
-          const final = await callTool(prefix + observer, target.browserTab ? { browserTab: target.browserTab } : { ...target, nativeWindowHandle: Number(nativeHandle), activate: false }, request);
+          const final = await callTool(prefix + observer, target.browserTab ? { browserTab: target.browserTab } : { ...target, nativeWindowHandle: Number(nativeHandle), activate: false }, request, true);
           content.push({ type: 'text', text: 'Final observation:' }, ...final.content);
         } catch (error) { content.push({ type: 'text', text: 'Final observation unavailable: ' + error.message }); }
         finally { request.deadlineMs = previousDeadline; }
@@ -1429,7 +1597,7 @@ async function handleRequest(message) {
     pendingToolCalls.set(id, request);
     try {
       const result = await callTool(params?.name, params?.arguments === undefined ? {} : params.arguments, request);
-      if (request.cancelled && !request.batchResult) return { jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: request.takeoverError || "COMPUTER_USE_CANCELLED_AFTER_CURRENT_ACTION" }] } };
+      if (request.cancelled && !request.batchResult) return { jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: request.passwordWriteStarted ? 'PASSWORD_ACTION_UNCONFIRMED: check the sign-in form or result in the browser; do not retry.' : request.takeoverError || "COMPUTER_USE_CANCELLED_AFTER_CURRENT_ACTION" }] } };
       return { jsonrpc: "2.0", id, result };
     } catch (error) {
       return {
@@ -1437,7 +1605,7 @@ async function handleRequest(message) {
         id,
         result: {
           isError: true,
-          content: [{ type: "text", text: request.takeoverError || (error instanceof Error ? error.message : String(error)) }]
+          content: [{ type: "text", text: request.passwordWriteStarted ? 'PASSWORD_ACTION_UNCONFIRMED: check the sign-in form or result in the browser; do not retry.' : request.takeoverError || (error instanceof Error ? error.message : String(error)) }]
         }
       };
     } finally {

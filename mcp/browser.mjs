@@ -1,6 +1,7 @@
 import {ELEMENT_ID,NEW_TAB,USER_CONNECT,isBrowserElementId,isBrowserCall,isQuietCall,BACKGROUND_FIRST} from './catalog.mjs';
 export {isBrowserElementId,isBrowserCall,isQuietCall,BACKGROUND_FIRST} from './catalog.mjs';
 import {readSafeValue} from './page-values.mjs';
+import {fillProtectedPassword} from './protected-password.mjs';
 import {BrowserFrames,sameFrameNode} from './browser-frames.mjs';
 import {BrowserPipe} from './browser-pipe.mjs';
 import { assertBrowserUrl, assertUpload, canonicalizeBrowserUrl, isBlockedRuntimeRequestUrl } from './policy.mjs';
@@ -904,6 +905,7 @@ const ELEMENT_FACTS = `function () {
   const text = String((this.nodeType === 1 ? this.innerText : this.textContent) ?? '').trim();
   return { tag: element.tagName.toLowerCase(), ...(this.nodeType === 3 ? { node: 'text' } : {}), type: element.type || undefined, href: element.href || undefined, placeholder: element.placeholder || undefined,
     value: 'value' in element ? String((${readSafeValue.toString()})(element)).slice(0, 500) : undefined, checked: typeof element.checked === 'boolean' ? element.checked : undefined,
+    ...(element instanceof HTMLInputElement && element.type === 'password' ? { passwordPresent: element.value !== '' || element.matches(':-webkit-autofill') } : {}),
     disabled: element.disabled === true || undefined, text: text.slice(0, 4000) || undefined, ...(text.length > 4000 ? { textLength: text.length } : {}),
     viewportBox: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
     inViewport: r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth };
@@ -923,6 +925,8 @@ const FOCUSED_FIELD = `(() => {
   return element.disabled || element.readOnly ? 'locked' : 'editable';
 })()`;
 const FOCUSED_VALUE = `(() => { const element = ${DEEP_FOCUS}; return (${readSafeValue.toString()})(element); })()`;
+// Указывает инструмент списка вкладок для текущего набора имён MCP.
+const tabListTool = env => env.WCU_SPLIT_BROWSER_TOOLS === '1' ? 'browser_list_tabs' : 'list_windows';
 const DIALOG_NOTE = 'A JavaScript dialog opened; keypress Enter accepts it, Escape dismisses it (for a prompt, type_text first sets the answer). A visible browser may activate its native dialog window; browser-lane input itself does not move the desktop pointer.';
 // The scroll offset of the nearest scrollable box around a node.
 const SCROLL_POSITION = `function () {
@@ -1023,11 +1027,11 @@ export class BrowserLane {
 
   async connectUser(key, request = {}) {
     const candidate = await this.userCandidate();
-    if (!candidate || candidate.key !== key) fail('BROWSER_ATTACH_UNAVAILABLE', 'The selected user browser is unavailable. Enable its remote debugging, then list_windows again.');
+    if (!candidate || candidate.key !== key) fail('BROWSER_ATTACH_UNAVAILABLE', `The selected user browser is unavailable. Enable its remote debugging, then call ${tabListTool(this.env)} again.`);
     if (request.cancelled) fail('COMPUTER_USE_CANCELLED', 'cancelled before connecting');
     const current = this.browsers.get(candidate.url);
     if (current?.status === 'connecting') fail('BROWSER_ATTACH_IN_PROGRESS', 'A connection request is already waiting for permission; do not start another one.');
-    if (current?.status === 'connected' && !current.cdp.closed) return { meta: { ok: true, action: 'connect', channel: 'browser', browser: key, verification: 'observed' }, text: 'Already connected. Use list_windows to select the requested tab.' };
+    if (current?.status === 'connected' && !current.cdp.closed) return { meta: { ok: true, action: 'connect', channel: 'browser', browser: key, verification: 'observed' }, text: `Already connected. Use ${tabListTool(this.env)} to select the requested tab.` };
     this.attachRequests.add(request);
     const attempt = { url: candidate.url, status: 'waitingForPermission' };
     this.attachAttempts.set(key, attempt);
@@ -1038,7 +1042,7 @@ export class BrowserLane {
       attempt.status = 'connected';
       await this.pages(browser).catch(() => {});
       this.syncUserTabs();
-      return { meta: { ok: true, action: 'connect', channel: 'browser', browser: key, verification: 'observed' }, text: 'Connected. Use list_windows to select only the tabs the user requested.' };
+      return { meta: { ok: true, action: 'connect', channel: 'browser', browser: key, verification: 'observed' }, text: `Connected. Use ${tabListTool(this.env)} to select only the tabs the user requested.` };
     } catch (error) {
       attempt.status = request.cancelled ? 'cancelled' : /timed out|TIMEOUT/i.test(error.message) ? 'timedOut' : 'notAllowed';
       attempt.error = error.message;
@@ -1295,6 +1299,13 @@ export class BrowserLane {
     return browser;
   }
 
+  // Закрытие вкладки или завершение процесса снимает защиту; обрыв CDP сам по себе — нет.
+  protectedTabClosed(tab) {
+    const {pid,child} = tab.browser;
+    return tab.protectedPasswordClosed === true || (Number.isInteger(pid) && pid > 0 && !processAlive(pid)) ||
+      (Boolean(child) && (child.exitCode != null || child.signalCode != null));
+  }
+
   // A DSH browser may still run on the kept profile: another server's, or one
   // a server left when it ended without closing it. A second launch would only
   // hand its window to that browser, so the lane connects to it instead. The
@@ -1448,6 +1459,7 @@ export class BrowserLane {
       const tab = this.byTarget.get(params.targetId);
       if (tab) {
         this.tabs.delete(tab.key); this.byTarget.delete(tab.targetId); this.bySession.delete(tab.sessionId); tab.closed = true;
+        if (tab.protectedPasswordWrite) tab.protectedPasswordClosed = true;
         if (browser.source === 'user') this.syncUserTabs();
       }
       return;
@@ -1596,7 +1608,7 @@ export class BrowserLane {
       for (const browser of await this.discover(3000)) { try { await this.pages(browser); } catch { } }
       tab = this.tabs.get(key);
     }
-    if (!tab || tab.closed) fail('BROWSER_TAB_NOT_FOUND', `no open browser tab ${key}; call list_windows for current tab ids`);
+    if (!tab || tab.closed) fail('BROWSER_TAB_NOT_FOUND', `no open browser tab ${key}; call ${tabListTool(this.env)} for current tab ids`);
     if (request?.cancelled) fail('COMPUTER_USE_CANCELLED', 'cancelled');
     return tab;
   }
@@ -1704,6 +1716,37 @@ export class BrowserLane {
       tab.statusDocument = tab.document;
       await tab.browser.cdp.send('Runtime.evaluate', { contextId: executionContextId, expression: `${INDICATOR_SCRIPT}\n${status}` }, tab.sessionId, 500);
     } catch { tab.statusContextId = null; /* Navigation or an open modal may temporarily prevent page script. */ }
+  }
+
+  // У кнопки перехода есть цель только в живом Chromium с видимым окном.
+  canShowTabWindow(tab) {
+    return !!tab && this.tabs.get(tab.key) === tab && !tab.closed && !tab.crashed && tab.browser.status === 'connected' && !tab.browser.cdp.closed &&
+      (tab.browser.source === 'agent' ? !tab.browser.headless : tab.browser.source === 'user' && !!(tab.opened || tab.userTabApproved));
+  }
+
+  // Восстанавливаем окно именно этой вкладки, затем выбираем её, не открывая новый браузер.
+  async showTabWindow(tab, isCurrent) {
+    if (!this.canShowTabWindow(tab)) return false;
+    const cdp = tab.browser.cdp;
+    const target = { targetId: tab.targetId };
+    const { targetInfo } = await cdp.send('Target.getTargetInfo', target, undefined, 2000);
+    if (targetInfo?.type !== 'page' || !targetInfo.url) return false;
+    this.guardPage({ ...tab, url: targetInfo.url });
+    const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget', target, undefined, 2000);
+    if (!Number.isInteger(windowId) || !bounds?.windowState || !await isCurrent() || !this.canShowTabWindow(tab)) return false;
+    this.guardPage(tab);
+    if (bounds.windowState === 'minimized') {
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }, undefined, 2000);
+      if (!await isCurrent() || !this.canShowTabWindow(tab)) return false;
+      this.guardPage(tab);
+    }
+    await this.activateTab(tab, 2000);
+    return true;
+  }
+
+  // Выбираем существующую вкладку через браузерный канал без ввода мышью или клавиатурой.
+  activateTab(tab, timeoutMs) {
+    return tab.browser.cdp.send('Target.activateTarget', { targetId: tab.targetId }, undefined, timeoutMs);
   }
 
   // A call works in a tab: the tab shows the badge from its first command
@@ -2124,7 +2167,7 @@ export class BrowserLane {
     let browser;
     if (browserKey) {
       browser = [...this.browsers.values()].find(item => item.key === browserKey && item.status === 'connected' && !item.cdp.closed);
-      if (!browser) fail('BROWSER_TAB_NOT_FOUND', `no connected browser ${browserKey}; call list_windows for current browser ids`);
+      if (!browser) fail('BROWSER_TAB_NOT_FOUND', `no connected browser ${browserKey}; call ${tabListTool(this.env)} for current browser ids`);
     } else browser = await this.ensureAgent(request);
     const firstVisibleWindow = browser.source === 'agent' && !browser.headless && ![...this.tabs.values()].some(tab => tab.browser === browser && !tab.closed);
     const { targetId } = await browser.cdp.send('Target.createTarget', { url: 'about:blank', background: true, ...(firstVisibleWindow ? { newWindow: true } : {}), ...(browser.contextId ? { browserContextId: browser.contextId } : {}) });
@@ -2141,20 +2184,24 @@ export class BrowserLane {
 
   // Entry point for every lane-routed tool call. A call the user stopped takes
   // the badge off at once; otherwise it lingers (rest).
-  async run(action, args, request) {
+  async run(action, args, request, onTab) {
     const connect = USER_CONNECT.exec(args.elementId ?? '');
     if (connect) {
       if (action !== 'set_value' || args.value !== 'connect' || args.browserTab || ['windowTitle','processId','nativeWindowHandle','x','y'].some(key => args[key] !== undefined)) fail('INVALID_ARGUMENTS', 'Connect using set_value elementId "<browser id>:connect" value "connect", without other targets.');
       return this.connectUser(connect[1], request);
     }
     const bidi = await this.bidiBackend();
+    if (bidi && action === 'fill_saved_password') fail('PASSWORD_TARGET_REJECTED', 'Protected fill is only available in DSH Chrome or Edge.');
     const tabKey = ELEMENT_ID.exec(args.elementId ?? '')?.[1] ?? args.browserTab;
     const browserKey = NEW_TAB.exec(args.elementId ?? '')?.[1];
     // Keep explicitly configured CDP tabs reachable when the new-tab engine is Gecko.
-    if (bidi && !this.tabs.has(tabKey) && !(browserKey && [...this.browsers.values()].some(browser => browser.key === browserKey))) return bidi.run(action, args, request);
+    if (bidi && !this.tabs.has(tabKey) && !(browserKey && [...this.browsers.values()].some(browser => browser.key === browserKey))) {
+      onTab?.(null);
+      return bidi.run(action, args, request);
+    }
     this.lastUsed = Date.now();
     for (const browser of this.browsers.values()) if (browser.kept && !browser.cdp?.closed) joinProfile(browser);
-    const call = { tabs: new Set() };
+    const call = { tabs: new Set(), onTab };
     try { return await this.frames.scope(()=>this.runPage(action, args, request, call)); }
     finally {
       this.lastUsed = Date.now();
@@ -2176,6 +2223,7 @@ export class BrowserLane {
       if (action !== 'set_value') fail('INVALID_ARGUMENTS', `${args.elementId} opens a tab only through set_value with a web address`);
       const tab = await this.openTab(opener[1], args.value, request, call);
       assertBrowserUrl(tab.url || 'about:blank', { env: this.env, approved: request?.policyApproved === true, approvedFileUrl: tab.approvedFileUrl, grants: request?.approvalGrants });
+      call.onTab?.(tab);
       if (tab.dialog) return { meta: { ok: true, action, channel: 'browser', opened: this.describeTab(tab), background: true, dialog: tab.dialog, verification: 'sent', verificationNote: DIALOG_NOTE } };
       if (tab.navigatingTo) return { meta: { ok: true, action, channel: 'browser', opened: this.describeTab(tab), background: true, ...this.slowNavigation(tab) } };
       const outline = await this.outline(tab, undefined, request);
@@ -2195,9 +2243,10 @@ export class BrowserLane {
       }
     }
     if (!/:address$/.test(args.elementId ?? '')) this.guardPage(tab, request);
-    await this.working(tab, call);
     // An open alert/confirm/prompt blocks the page: every other call would hang.
     if (tab.dialog) {
+      call.onTab?.(tab);
+      await this.working(tab, call);
       if (action === 'type_text' && tab.dialog.type === 'prompt') {
         tab.dialog.text = args.text;
         return { meta: { ok: true, action, channel: 'browser', tab: this.describeTab(tab), dialog: tab.dialog, verification: 'sent', verificationNote: 'keypress Enter answers the prompt with this text; Escape cancels it.' } };
@@ -2215,6 +2264,8 @@ export class BrowserLane {
       if (node === undefined) fail('BROWSER_ELEMENT_STALE', `element ${args.elementId} was not read from the page now in tab ${tab.key} (the tab navigated since, or the id is older than this server); read the page again with accessibility_tree or find`);
     }
     const document = tab.document;
+    call.onTab?.(tab);
+    await this.working(tab, call);
     switch (action) {
       case 'snapshot': case 'tree': {
         const outline = await this.outline(tab, args.maxNodes, request);
@@ -2237,26 +2288,43 @@ export class BrowserLane {
         return { meta: { ok: true, action, channel: 'browser', tab: this.describeTab(tab) }, screenshot: await this.screenshot(tab, args.maxWidth) };
       }
       case 'activate_window':
-        await tab.browser.cdp.send('Target.activateTarget', { targetId: tab.targetId });
+        await this.activateTab(tab);
         return { meta: { ok: true, action, channel: 'browser', tab: this.describeTab(tab), activated: true, verification: 'sent' } };
       case 'close_window': {
         await this.untilDialog(tab, this.send(tab, 'Page.close'));
         for (let i = 0; i < 20 && !tab.closed && !tab.dialog; i++) await sleep(50);
         if (tab.dialog) return { meta: { ok: true, action, channel: 'browser', tab: this.describeTab(tab), closed: false, dialog: tab.dialog, verification: 'sent', verificationNote: 'The page asks before it closes: keypress Enter closes it, Escape keeps it open.' } };
-        return { meta: { ok: true, action, channel: 'browser', tab: this.describeTab(tab), closed: Boolean(tab.closed), verification: tab.closed ? 'observed' : 'sent', ...(tab.closed ? {} : { verificationNote: 'The tab has not closed yet; list_windows shows whether it is gone.' }) } };
+        return { meta: { ok: true, action, channel: 'browser', tab: this.describeTab(tab), closed: Boolean(tab.closed), verification: tab.closed ? 'observed' : 'sent', ...(tab.closed ? {} : { verificationNote: `The tab has not closed yet; ${tabListTool(this.env)} shows whether it is gone.` }) } };
       }
     }
     // One action at a time per tab: two set_value calls at once would each focus
     // their field and type into whichever had focus last. Reads do not wait.
     const unlock = await this.lock(tab, request);
-    try { return await this.act(tab, action, args, request, node, address, document); }
-    finally { unlock(); }
+    try {
+      if (action === 'fill_saved_password') {
+        if (!node || address || tab.document !== document || !request?.getPasswordSettings || !Object.hasOwn(APPS,this.agentExecutable()?.key)) {
+          return {meta:{ok:false,code:'PASSWORD_TARGET_REJECTED'}};
+        }
+        await this.frames.validate(tab,node);
+        let submitNode;
+        if (args.submitElementId) {
+          const id=ELEMENT_ID.exec(args.submitElementId);
+          submitNode=id?.[1]===tab.key ? this.nodeFor(tab,Number(id[2])) : undefined;
+          if (!submitNode?.frameId || submitNode.frameId!==node.frameId || submitNode.document!==node.document) {
+            return {meta:{ok:false,code:'PASSWORD_SUBMIT_TARGET_REJECTED'}};
+          }
+        }
+        this.guardPage(tab,request);
+        return {meta:await fillProtectedPassword({lane:this,tab,node,submitNode,args,request,getSettings:request.getPasswordSettings})};
+      }
+      return await this.act(tab, action, args, request, node, address, document);
+    } finally { unlock(); }
   }
 
   async act(tab, action, args, request, node, address, document) {
     if(node!==null)await this.frames.validate(tab,node);
     // The action before this one may have left a dialog or a new page.
-    if (tab.closed) fail('BROWSER_TAB_NOT_FOUND', `tab ${tab.key} was closed; call list_windows for current tab ids`);
+    if (tab.closed) fail('BROWSER_TAB_NOT_FOUND', `tab ${tab.key} was closed; call ${tabListTool(this.env)} for current tab ids`);
     if (tab.dialog && action !== 'keypress') fail('BROWSER_DIALOG_OPEN', `a JavaScript ${tab.dialog.type} is open (“${tab.dialog.message}”); keypress Enter with browserTab ${tab.key} accepts it, Escape dismisses it`);
     if (node !== null && tab.document !== document) fail('BROWSER_ELEMENT_STALE', `element ${args.elementId} belongs to the page tab ${tab.key} showed before it navigated; read the page again with accessibility_tree or find`);
     if (!address) {

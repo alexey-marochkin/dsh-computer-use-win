@@ -21,8 +21,8 @@ try{
  const live=()=>readFile(path.join(root,control,'settings.json'),'utf8').then(JSON.parse);
  assert.equal((await live()).indicatorEnabled,false);assert.equal((await live()).browserFirst,false);
  await settings.update('windows-computer-use',{enabledTools:['wait','screenshot'],indicatorPosition:'bottom'});
- await until(()=>tools.schemas().length===2);await new Promise(r=>setTimeout(r,600));
- assert.equal((await live()).indicatorPosition,'bottom');assert.equal((await live()).indicatorEnabled,false);assert.equal(tools.schemas().length,2);
+ await until(()=>tools.schemas().length===3);await new Promise(r=>setTimeout(r,600));
+ assert.equal((await live()).indicatorPosition,'bottom');assert.equal((await live()).indicatorEnabled,false);assert.equal(tools.schemas().length,3);
  const saved=JSON.parse(await readFile(settingsFile,'utf8'));assert.deepEqual(saved['windows-computer-use'].enabledTools,['wait','screenshot']);
  const report={passed:true,hostVersion:require('@deepseek-ai/dsh/package.json').version,bridgeVersion:require('@deepseek-ai/dsh-mcp-client/package.json').version,realRegisterProvider:true,namespaceSurvivesPoll:true,disabledToolsRemainDisabled:true,updatePersistsAndReloads:true,existingProfilesModified:false,physicalInputSent:false,root};
  await writeFile(path.join(root,'results.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));

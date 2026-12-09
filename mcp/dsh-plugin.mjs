@@ -40,9 +40,17 @@ export const Config = z.object({ ...Object.fromEntries(Object.entries(fields).ma
 export const REPAIRED_SETTINGS=Symbol.for('dsh-computer-use-win.repairedSettings');
 const validation=Config['~standard'];
 Object.defineProperty(Config,'~standard',{value:{...validation,validate(input){
-  let result=validation.validate(input),repaired=[];
+  // Старые профили могли сохранить пару. Убираем её из конфигурации исполнения.
+  let candidate=input;
+  if(input&&typeof input==='object'&&!Array.isArray(input)&&
+     (Object.hasOwn(input,'browserPasswordPage')||Object.hasOwn(input,'browserPasswordFile'))){
+    candidate={...input};
+    delete candidate.browserPasswordPage;
+    delete candidate.browserPasswordFile;
+  }
+  let result=validation.validate(candidate),repaired=[];
   if(result.issues){
-    const repair=repairStaleSettings(input);
+    const repair=repairStaleSettings(candidate);
     if(repair.repaired.length){const retry=validation.validate(repair.value);if(!retry.issues){result=retry;repaired=repair.repaired;}}
   }
   if(!result.issues){
@@ -134,7 +142,7 @@ export function bridgeConfig(config = {}, runtime = {}) {
   return {
     serverName: 'wincu', transport: 'stdio', command: process.execPath,
     args: [fileURLToPath(new URL('./server.mjs', import.meta.url))],
-    env: { ELECTRON_RUN_AS_NODE: '1', WCU_IMAGE_MODE: 'file', WCU_BROWSER_ATTACH_USER: settings.browserAttachUser?'1':'0', WCU_BROWSER_HEADLESS: settings.browserVisible?'0':'1', WCU_BROWSER_APP: settings.browserApp, WCU_BROWSER_SIGNIN: settings.browserSignIn?'1':'0', WCU_TOOL_MODE: settings.toolPreset==='lazy'?'lazy':settings.mode, WCU_ENABLED_TOOLS: JSON.stringify(enabledToolsForSettings(settings)), WCU_SETTINGS_JSON: JSON.stringify(settings),
+    env: { ELECTRON_RUN_AS_NODE: '1', WCU_SPLIT_BROWSER_TOOLS: '1', WCU_IMAGE_MODE: 'file', WCU_BROWSER_ATTACH_USER: settings.browserAttachUser?'1':'0', WCU_BROWSER_HEADLESS: settings.browserVisible?'0':'1', WCU_BROWSER_APP: settings.browserApp, WCU_BROWSER_SIGNIN: settings.browserSignIn?'1':'0', WCU_TOOL_MODE: settings.toolPreset==='lazy'?'lazy':settings.mode, WCU_ENABLED_TOOLS: JSON.stringify(enabledToolsForSettings(settings)), WCU_SETTINGS_JSON: JSON.stringify(settings),
       ...(runtime.approvalSecret ? {WCU_APPROVAL_SECRET: runtime.approvalSecret,WCU_APPROVAL_LEDGER:runtime.approvalLedger, WCU_HOST_PID: String(process.pid),WCU_HOST_EXECUTABLE:process.execPath, WCU_HOST_PORTS: (runtime.hostPorts ?? []).join('|'), WCU_HOST_PORT_FILE:runtime.hostPortFile, WCU_USER_TABS_FILE:runtime.userTabsFile} : {}),
       ...(runtime.configFile ? { WCU_CONFIG_FILE: runtime.configFile, WCU_STATE_FILE: runtime.stateFile } : {}),
       ...(runtime.activityFile ? {WCU_ACTIVITY_FILE:runtime.activityFile}: {}),
@@ -182,7 +190,8 @@ export async function apply(ctx, config) {
     };
     void update().catch(error=>owner.logger.warn(error));owner.effect(()=>{timer=setInterval(()=>{void update().catch(error=>owner.logger.warn(error));},250);timer.unref();return ()=>clearInterval(timer);});
   });
-  installHostPolicy(ctx, runtime);
+  const {clearPasswordGrants} = installHostPolicy(ctx, runtime);
+  ctx.effect(() => clearPasswordGrants);
   // The MCP server polls these files until DSH has closed its connection, which
   // runs alongside this adapter's disposal, and its next write would recreate a
   // removed directory. Remove it once the server has had time to exit; the
@@ -204,6 +213,7 @@ export async function apply(ctx, config) {
   liveAdapters.add(self); ctx.effect(() => () => { liveAdapters.delete(self); });
   if (liveAdapters.size > 1) ctx.logger.warn('dsh-computer-use-win: %d entries of this plugin run in one profile, and DSH keeps only one set of mcp__wincu tools. Remove the extra entry from dsh.profile.bundles in the profile package.json or from its cordis.patch.yml.', liveAdapters.size);
   let desired = normalizeSettings(config), desiredJson = JSON.stringify(desired), desiredKey = toolSelectionKey(desired), lastWrittenConfigJson = desiredJson;
+  runtime.getPasswordSettings = () => desired;
   let runningSelection, connection, stopped = false;
   const writeConfigIfChanged = (settings, json = JSON.stringify(settings)) => {
     if (json === lastWrittenConfigJson) return;
@@ -247,7 +257,9 @@ export async function apply(ctx, config) {
     if (nextSettings !== desired) {
       desired = nextSettings;
       desiredJson = json;
-      desiredKey = toolSelectionKey(desired);
+      const nextKey = toolSelectionKey(desired);
+      if (nextKey !== desiredKey) clearPasswordGrants();
+      desiredKey = nextKey;
     }
     selectionPending++;
     const pending = updates.then(async () => {try{

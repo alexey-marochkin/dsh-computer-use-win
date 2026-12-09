@@ -1,6 +1,6 @@
 // Browser module: DSH React, settings transport, and real navigation slots.
 window.__ModuleLoader__.load({
-  id: 'dsh-computer-use-win',
+  id: '@devos-dsh/dsh-computer-use-win',
   factory: (require) => {
     const React = require('react'), h = React.createElement;
     const NS = 'windowsComputerUse.settings';
@@ -336,7 +336,7 @@ window.__ModuleLoader__.load({
     // npm's latest tag supplies the target. DSH's market identifies the active
     // profile's install and performs the install on a click. Local installs and
     // older hosts get the upgrade instructions.
-    const UPDATE_PACKAGE='dsh-computer-use-win';
+    const UPDATE_PACKAGE='@devos-dsh/dsh-computer-use-win';
     const UPDATE_SCHEMA='dsh-market/update-api/v1';
     const UPDATE_FORCE_CODES=['RELEASE_TOO_FRESH','VERSION_UNCHANGED'];
     const UPDATE_TERMINAL=['succeeded','failed','cancelled','rolled-back'];
@@ -720,7 +720,13 @@ window.__ModuleLoader__.load({
               h('select',{className:'wcu-control',id:idPrefix+'-browserApp',value:draft.browserApp,disabled,onChange:e=>change('browserApp',e.target.value)},
                 ...['default','edge','chrome','firefox'].map(app=>h('option',{key:app,value:app},t('browserApp_'+app))))),
             switchItem('browserSignIn','browserSignIn','browserSignInHint',arts.signIn(draft.browserSignIn)),
-            switchItem('browserAttachUser','browserAttachUser','browserAttachUserHint',arts.app(t('myBrowser')),draft.browserApp==='firefox')),
+            switchItem('browserAttachUser','browserAttachUser','browserAttachUserHint',arts.app(t('myBrowser')),draft.browserApp==='firefox'),
+            switchItem('browserProtectedPassword','browserProtectedPassword','browserProtectedPasswordHint',arts.lock(draft.browserProtectedPassword))),
+          draft.browserProtectedPassword&&h('div',{className:'wcu-notice','data-wincu-protected-password':true},
+            (!draft.browserVisible||draft.browserApp==='firefox')&&h('p',{className:'wcu-hint'},t('browserProtectedPasswordNeedsBrowser')),
+            draft.browserVisible&&draft.browserApp!=='firefox'&&draft.browserSignIn&&h('p',{className:'wcu-hint'},t('browserProtectedPasswordWithSignIn')),
+            h('p',{className:'wcu-hint'},t('browserProtectedPasswordContext')),
+            h('p',{className:'wcu-hint'},t('browserProtectedPasswordAfter'))),
           draft.browserAttachUser&&draft.browserApp!=='firefox'&&h('div',{className:'wcu-notice','data-wincu-attach-notice':true},
             h('strong',null,t('attachSetup')),h('ol',null,h('li',null,t('attachStep1'),...['chrome://inspect/#remote-debugging','edge://inspect/#remote-debugging'].map(url=>h('span',{className:'wcu-address',key:url},h('code',null,url),h(CopyButton,{text:url,t})))),h('li',null,t('attachStep2'))),
             h('strong',null,t('attachRisks')),h('ul',null,h('li',null,t('attachRisk1')),h('li',null,t('attachRisk2')))),
@@ -729,7 +735,7 @@ window.__ModuleLoader__.load({
           draft.browserApp==='firefox'&&h('p',{className:'wcu-notice','data-wincu-firefox-notice':true},t('firefoxNotice'),' ',h('a',{href:'https://github.com/Yu-tao-Li/dsh-computer-use-win/blob/main/docs/browser-bidi.md',target:'_blank',rel:'noopener noreferrer'},t('learnMore'))),
           draft.browserSignIn&&draft.browserApp!=='firefox'&&h('div',{className:'wcu-notice','data-wincu-signin-notice':true},
             h('strong',null,t('signInSetup')),
-            h('ol',null,h('li',null,t('signInStep1')),h('li',null,t('signInStep2')),
+            h('ol',null,h('li',null,t('signInStep1')),h('li',null,t(draft.browserProtectedPassword&&draft.browserVisible?'signInStep2WithPassword':'signInStep2')),
               !draft.browserVisible&&h('li',{'data-wincu-signin-hidden':true},t('signInStepHidden')),
               draft.browserApp!=='chrome'&&h('li',{'data-wincu-signin-edge':true},t('signInStepEdge')),
               h('li',null,t('signInStep3'),h('span',{className:'wcu-address'},h('code',null,KEPT_FOLDER),h(CopyButton,{text:KEPT_FOLDER,t})))),
@@ -770,7 +776,7 @@ window.__ModuleLoader__.load({
         h('footer',{className:'wcu-footer'},h('span',{className:'wcu-status',role:'status','aria-live':'polite','data-tone':message?tone:undefined},[message,dirty?dirtyStatus:!message?t('clean'):''].filter(Boolean).join(' · ')),
           h('div',{className:'wcu-actions'},button('discard',{disabled:!dirty||saving||recording,onClick:()=>{setDraft(saved);setDirty(false);setMessage('');setRecordMessage('');}}),button('save',{className:'wcu-primary',disabled:!dirty||disabled,onClick:save}))));
     }
-    const actionKeys={snapshot:'see',screenshot:'see',accessibility_tree:'read',list_windows:'windows',find:'findControl',element_info:'read',click:'clickAction',double_click:'doubleClick',move:'movePointer',drag:'dragAction',scroll:'scrollAction',type_text:'typeAction',keypress:'keyAction',focus:'focusAction',invoke:'invokeAction',set_value:'valueAction',activate_window:'windowAction',wait:'waitAction',ocr:'ocrAction',wait_for:'verifyAction',close_window:'closeAction',move_window:'moveWindowAction',launch_app:'launchAction',health:'healthAction',tools:'toolsAction'};
+    const actionKeys={snapshot:'see',screenshot:'see',accessibility_tree:'read',list_windows:'windows',find:'findControl',element_info:'read',click:'clickAction',double_click:'doubleClick',move:'movePointer',drag:'dragAction',scroll:'scrollAction',type_text:'typeAction',keypress:'keyAction',focus:'focusAction',invoke:'invokeAction',set_value:'valueAction',fill_saved_password:'savedPasswordAction',activate_window:'windowAction',wait:'waitAction',ocr:'ocrAction',wait_for:'verifyAction',close_window:'closeAction',move_window:'moveWindowAction',launch_app:'launchAction',health:'healthAction',tools:'toolsAction'};
 
 
     const shortTool=name=>String(name||'').replace(/^(?:mcp__wincu__)?windows_computer_use_/,'');

@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import { SETTINGS_SCHEMA, STOP_SHORTCUT_PATTERN } from './settings-schema.mjs';
+import { browserToolAction } from './catalog.mjs';
 
 export const ISSUE_URL = 'https://github.com/Yu-tao-Li/dsh-computer-use-win/issues/new';
 export const DIAGNOSTICS_ROUTE = '/dsh-computer-use-win/api/diagnostics';
@@ -50,8 +51,8 @@ function omitSensitiveLine(line) {
     || (normalized !== line && (normalized.search(WINDOWS_PATH) >= 0 || WINDOWS_PATH_ON_SLASHES.test(normalized)));
 }
 
-const desktopCall = name => /^(?:mcp__wincu__)?windows_computer_use_[a-z_]+$/.test(String(name ?? ''));
-const shortName = name => String(name ?? '').replace(/^(?:mcp__wincu__)?windows_computer_use_/, '');
+const desktopCall = name => !!browserToolAction(name) || /^(?:mcp__wincu__)?windows_computer_use_[a-z_]+$/.test(String(name ?? ''));
+const shortName = name => String(name ?? '').replace(/^mcp__wincu__/, '').replace(/^windows_computer_use_/, '');
 const parseArgs = value => {
   if (typeof value === 'string') try { return JSON.parse(value); } catch { return {}; }
   return value && typeof value === 'object' ? value : {};

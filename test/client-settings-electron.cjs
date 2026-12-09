@@ -114,11 +114,11 @@ app.whenReady().then(async()=>{
   assert.deepEqual(await evaluate("['progressOverlayOpacity','progressOverlayWidth','progressOverlayHeight','progressOverlayPosition','progressOverlayX','progressOverlayY','progressLockShortcut'].map(key=>window.snapshot.value[key])"),[65,570,410,'custom',-500,200,'Ctrl+Alt+P']);
 
   assert.equal(await evaluate("document.querySelector('[data-wincu-tools]').open"),false,'Tool checklist must be collapsed by default');
-  assert.equal(await evaluate("[...document.querySelectorAll('[data-wincu-tool]')].filter(x=>x.checked).length"),26,'All tools must be selected by default, including in an older lite profile');
+  assert.equal(await evaluate("[...document.querySelectorAll('[data-wincu-tool]')].filter(x=>x.checked).length"),27,'All tools must be selected by default, including in an older lite profile');
   assert.equal(await evaluate("document.getElementById('wincu-page-toolPreset-full').checked"),true);
   assert.equal(await evaluate("document.querySelector('[data-wincu-tools]').hidden"),true,'Custom list belongs inside the Custom preset');
   await evaluate("document.getElementById('wincu-page-toolPreset-lite').click()");
-  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('12 / 26')");
+  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('12 / 27')");
   await evaluate("window.clickButton('放弃更改')");
   await until("document.getElementById('wincu-page-toolPreset-full').checked");
   assert.equal(await evaluate("document.getElementById('wincu-page-browserFirst').checked"),true);
@@ -252,7 +252,7 @@ app.whenReady().then(async()=>{
   await until("document.body.textContent.includes('已保存')");
   assert.equal(await evaluate('window.writes.length'),1,'Save all changed fields in a single host transaction');
   assert.equal(await evaluate("window.snapshot.value.enabledTools.includes('drag')"),false);
-  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),25);
+  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),26);
   assert.equal(await evaluate('window.snapshot.value.indicatorPosition'),'bottom');
   assert.equal(await evaluate('window.snapshot.value.cursorIndicatorEnabled'),false,'Pointer switch must persist in the same atomic save');
   assert.equal(await evaluate("document.getElementById('wincu-page-remoteIndicatorVisible').checked"),true);
@@ -283,24 +283,24 @@ app.whenReady().then(async()=>{
   await evaluate("window.clickButton('全选')");
   await until("[...document.querySelectorAll('[data-wincu-tool]')].every(x=>x.checked)");
   await evaluate("window.clickButton('保存更改')");
-  await until("window.snapshot.value.enabledTools.length===26");
+  await until("window.snapshot.value.enabledTools.length===27");
   await evaluate("window.chooseTool('drag')");
   await until("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='保存更改').disabled");
   await evaluate("window.clickButton('保存更改')");
-  await until("window.snapshot.value.enabledTools.length===25");
+  await until("window.snapshot.value.enabledTools.length===26");
   // A saved Custom selection comes back as saved after an unsaved detour.
   await evaluate("document.getElementById('wincu-page-toolPreset-full').click()");
-  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('26 / 26')");
+  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('27 / 27')");
   await evaluate("document.getElementById('wincu-page-toolPreset-custom').click()");
-  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('25 / 26')");
+  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('26 / 27')");
   assert.equal(await evaluate("document.getElementById('wincu-page-tool-drag').checked"),false,'A saved Custom selection stays as saved');
   await evaluate("document.getElementById('wincu-page-toolPreset-full').click()");
-  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('26 / 26')");
+  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('27 / 27')");
   await evaluate("window.clickButton('保存更改')");
   await until("window.snapshot.value.toolPreset==='full'");
-  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),25,'Switching presets does not rewrite the stored list');
+  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),26,'Switching presets does not rewrite the stored list');
   await evaluate("document.getElementById('wincu-page-toolPreset-lite').click()");
-  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('12 / 26')");
+  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('12 / 27')");
   await evaluate("window.clickButton('保存更改')");
   await until("window.snapshot.value.toolPreset==='lite'");
   await evaluate("document.getElementById('wincu-page-toolPreset-lazy').click()");
@@ -309,7 +309,7 @@ app.whenReady().then(async()=>{
   assert.equal(await evaluate('window.snapshot.value.toolPreset'),'lite','Lazy stays a draft until saved');
   await evaluate("window.clickButton('保存更改')");
   await until("window.snapshot.value.toolPreset==='lazy'");
-  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),25,'Lazy preserves custom restrictions for a later Custom selection');
+  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),26,'Lazy preserves custom restrictions for a later Custom selection');
   await evaluate("window.renderPage('en')");
   await until("document.getElementById('wincu-page-toolPreset-lazy').checked&&document.body.textContent.includes('1 at startup')");
   await evaluate("window.renderPage('zh')");
@@ -318,12 +318,12 @@ app.whenReady().then(async()=>{
   await savePicture('settings-lazy.png');
   // Choosing Custom from another saved preset starts with every tool checked.
   await evaluate("document.getElementById('wincu-page-toolPreset-custom').click()");
-  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('26 / 26')");
+  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('27 / 27')");
   assert.equal(await evaluate("document.getElementById('wincu-page-tool-drag').checked"),true,'Custom starts with every tool checked');
   await evaluate("window.clickButton('全选')");
-  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('26 / 26')");
+  await until("document.querySelector('[data-wincu-tool-count]').textContent.includes('27 / 27')");
   await evaluate("window.clickButton('保存更改')");
-  await until("window.snapshot.value.toolPreset==='custom'&&window.snapshot.value.enabledTools.length===26");
+  await until("window.snapshot.value.toolPreset==='custom'&&window.snapshot.value.enabledTools.length===27");
   await evaluate("document.getElementById('wincu-page-browserVisible').click()");
   await evaluate("window.clickButton('预览')");
   await until("window.snapshot.value.previewToken>0");
@@ -375,7 +375,7 @@ app.whenReady().then(async()=>{
   await evaluate("window.clickButton('保存更改')");
   await until("window.snapshot.value.stopShortcut===''");
   assert.equal(await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='恢复默认（Esc）').disabled"),true,'Default reset must remain visible and disabled when already using Esc');
-  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),26,'Restoring the stop shortcut must preserve selected tools');
+  assert.equal(await evaluate('window.snapshot.value.enabledTools.length'),27,'Restoring the stop shortcut must preserve selected tools');
   // The support note collapses to one project link. The choice saves at once
   // and leaves a pending draft alone.
   await evaluate("document.getElementById('wincu-page-indicatorEnabled').click()");

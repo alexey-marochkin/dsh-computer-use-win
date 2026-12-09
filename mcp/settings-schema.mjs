@@ -16,6 +16,7 @@ export const SETTINGS_SCHEMA = Object.freeze(Object.fromEntries(Object.entries({
   browserVisible: toggle(true, '显示DSH浏览器窗口 / Show the DSH browser'),
   browserApp: choice(BROWSER_APPS, 'default', '使用的浏览器 / Browser'),
   browserSignIn: toggle(false, '记住登录 / Keep sign-ins'),
+  browserProtectedPassword: toggle(false, '受保护的密码填充 / Protected password fill'),
   browserAttachUser: toggle(false, '连接我自己的浏览器 / Attach to my own browser'),
   progressOverlayEnabled: toggle(true, '思考与操作浮窗 / Progress overlay'),
   progressOverlayMode: choice(['source','summary'], 'source', '浮窗内容：原文或 AI 总结 / Overlay content: source or AI summary'),
@@ -73,5 +74,5 @@ export function validateSetting(key, value) {
   if(field.type==='boolean'&&typeof value!=='boolean')throw new Error(`${key} must be boolean`);
   if(field.type==='enum'&&!field.values.includes(value))throw new Error(`${key} must be ${field.values.join(', ')}`);
   if(field.type==='integer'&&(!Number.isSafeInteger(value)||value<field.min||value>field.max))throw new Error(`${key} must be an integer between ${field.min} and ${field.max}`);
-  if(field.type==='text'&&(typeof value!=='string'||!value.trim()||value.length>field.maxLength||/[\r\n\x00-\x1f]/.test(value)))throw new Error(`${key} must be one line of 1–${field.maxLength} characters`);
+  if(field.type==='text'&&(typeof value!=='string'||!value.trim()||value.length>field.maxLength||/[\r\n\x00-\x1f\x7f]/.test(value)))throw new Error(`${key} must be one line of 1–${field.maxLength} characters`);
 }

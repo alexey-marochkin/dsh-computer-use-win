@@ -109,6 +109,8 @@ export async function probe(config, extraEnv = {}) {
     result = { connected: true, serverInfo: client.getServerVersion() };
     const list = await timed('listTools', () => client.listTools());
     result.toolCount = list.tools.length;
+    result.separateLanes = list.tools.some(tool => tool.name === 'browser_list_tabs') &&
+      list.tools.some(tool => tool.name === 'windows_computer_use_list_windows');
     const reply = await timed('health', () => client.callTool({ name: 'windows_computer_use_health', arguments: {} }));
     const healthText = reply.content.find(item => item.type === 'text').text;
     if (reply.isError) throw new Error(healthText);
@@ -172,14 +174,15 @@ Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell
     assert.equal(result.serverInfo.version, expectedVersion);
     assert.equal(host.config.env.WCU_TOOL_MODE, 'full');
     assert.equal(JSON.parse(host.config.env.WCU_ENABLED_TOOLS).length,TOOL_NAMES.length);
-    assert.equal(result.toolCount, TOOL_NAMES.length);
+    assert.equal(host.config.env.WCU_SPLIT_BROWSER_TOOLS, '1');
+    assert.equal(result.separateLanes, true);
     assert.equal(result.healthOk, true);
     // Catch the old 12-30 second synthetic-worker stall even when it succeeds.
     // This is a test budget with ample runner headroom, not a production timeout.
     assert.ok(result.stagesMs.health < 10000, `Synthetic health exceeded 10000ms: ${JSON.stringify(result)}`);
     assert.equal(result.waitOk, true);
     assert.equal(result.resourceCount, 6);
-    console.log(`PASS ${name} bundle -> MCP initialize / ${TOOL_NAMES.length} selected tools / health / wait / 6 resources (synthetic PowerShell worker)`);
+    console.log(`PASS ${name} bundle -> MCP initialize / ${result.toolCount} published tools / health / wait / 6 resources (synthetic PowerShell worker)`);
   }
   console.log(`BUNDLE_TIMING ${JSON.stringify({ phase: 'suite', durationMs: Math.round(performance.now() - suiteStarted) })}`);
 }

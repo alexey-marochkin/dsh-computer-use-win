@@ -410,7 +410,7 @@ export class BidiBrowserLane {
       detail.opened = this.describe(tab);
     } else {
       tab = this.tabs.get(match?.[1] ?? args.browserTab);
-      if (!tab || tab.closed) fail('BROWSER_TAB_NOT_FOUND', 'read list_windows for current tab ids');
+      if (!tab || tab.closed) fail('BROWSER_TAB_NOT_FOUND', `read ${this.env.WCU_SPLIT_BROWSER_TOOLS === '1' ? 'browser_list_tabs' : 'list_windows'} for current tab ids`);
       if (!this.connection || this.connection.closed) fail('BROWSER_DISCONNECTED', 'BiDi session is unavailable');
       if (match && match[2] !== 'address') {
         sharedId = tab.ids.get(Number(match[2]));

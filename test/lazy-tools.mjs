@@ -4,15 +4,15 @@ import {fileURLToPath} from 'node:url';
 import {McpTestClient} from './mcp-test-client.mjs';
 import {TOOL_NAMES,enabledToolsForSettings,toolSelectionKey,normalizeSettings} from '../mcp/settings.mjs';
 import {bridgeConfig} from '../mcp/dsh-plugin.mjs';
-const prefix='windows_computer_use_',reports=[];
+const prefix='windows_computer_use_',reports=[], normalTools=TOOL_NAMES.filter(n=>n!=='fill_saved_password');
 const data=result=>{assert.notEqual(result.isError,true,JSON.stringify(result));return JSON.parse(result.content[0].text)};
-assert.deepEqual(enabledToolsForSettings({toolPreset:'lazy',enabledTools:[]}),TOOL_NAMES);
+assert.deepEqual(enabledToolsForSettings({toolPreset:'lazy',enabledTools:[]}),normalTools);
 assert.notEqual(toolSelectionKey({toolPreset:'full'}),toolSelectionKey({toolPreset:'lazy'}));
 assert.equal(normalizeSettings({}).toolPreset,'full');
 const lazy=bridgeConfig({toolPreset:'lazy',enabledTools:['wait']});
 assert.equal(lazy.env.WCU_TOOL_MODE,'lazy');
-assert.deepEqual(JSON.parse(lazy.env.WCU_ENABLED_TOOLS),TOOL_NAMES);
-for(const [preset,selection] of [['lazy',TOOL_NAMES],['lazy',null],['lite',enabledToolsForSettings({toolPreset:'lite'})],['custom',['wait','tools']],['custom',['tools']],['full',TOOL_NAMES]]){
+assert.deepEqual(JSON.parse(lazy.env.WCU_ENABLED_TOOLS),normalTools);
+for(const [preset,selection] of [['lazy',normalTools],['lazy',null],['lite',enabledToolsForSettings({toolPreset:'lite'})],['custom',['wait','tools']],['custom',['tools']],['full',normalTools]]){
   const env={...process.env,WCU_TOOL_MODE:preset==='lazy'?'lazy':'full',WCU_TEST_NO_TAKEOVER:'1'};
   delete env.WCU_ENABLED_TOOLS;
   if(selection)env.WCU_ENABLED_TOOLS=JSON.stringify(selection);
@@ -21,7 +21,7 @@ for(const [preset,selection] of [['lazy',TOOL_NAMES],['lazy',null],['lite',enabl
   try{
     const init=await client.init();
     assert.equal(init.capabilities.tools.listChanged,true);
-    const initial=await list(),allowed=(selection||TOOL_NAMES).filter(n=>n!=='tools');
+    const initial=await list(),allowed=(selection||normalTools).filter(n=>n!=='tools');
     // A management-only startup advertises no tool whose name states a desktop
     // capability, so the server must state it in instructions instead. A Custom
     // checklist that allows no desktop tool is excluded: enabling one is refused,
@@ -40,7 +40,7 @@ for(const [preset,selection] of [['lazy',TOOL_NAMES],['lazy',null],['lite',enabl
       assert.deepEqual(initial.map(t=>t.name),[prefix+'tools']);
       assert.match(initial[0].description,/enable tools before desktop use/);
       assert.equal(data(await manage({})).mode,'lazy');
-      assert.ok(data(await manage({})).tools.every(t=>t.available&&!t.enabled));
+      assert.ok(data(await manage({})).tools.every(t=>t.available===(t.name!=='fill_saved_password')&&!t.enabled));
       assert.ok(!initial.some(t=>t.name===prefix+'wait'),'Desktop schemas are absent until enabled');
     }
     for(const args of [{operation:'enable',names:['*','drag']},{operation:'disable',names:['*','unknown']},{operation:'describe',names:['*']},{operation:'reset',names:['*']},{operation:'enable',names:['wait','unknown']}]){
