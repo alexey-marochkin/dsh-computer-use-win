@@ -1,6 +1,6 @@
 {
   "name": "@devos-dsh/dsh-computer-use-win",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Windows computer use for DeepSeek Harness: an MCP stdio server + PowerShell UIA backend, bridged into DSH via @deepseek-ai/dsh-mcp-client. Read/act on real Windows desktop apps (UI Automation tree, screenshots, typed input, OCR, window management).",
   "type": "module",
   "bin": {
@@ -13,6 +13,7 @@
     "mcp/browser-bidi.mjs",
     "mcp/browser-frames.mjs",
     "mcp/browser-pipe.mjs",
+    "mcp/browser-png.mjs",
     "mcp/browser.mjs",
     "mcp/protected-password.mjs",
     "scripts/read-protected-password.ps1",

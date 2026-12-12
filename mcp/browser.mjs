@@ -4,6 +4,7 @@ import {readSafeValue} from './page-values.mjs';
 import {fillProtectedPassword} from './protected-password.mjs';
 import {BrowserFrames,sameFrameNode} from './browser-frames.mjs';
 import {BrowserPipe} from './browser-pipe.mjs';
+import {viewportPng} from './browser-png.mjs';
 import { assertBrowserUrl, assertUpload, canonicalizeBrowserUrl, isBlockedRuntimeRequestUrl } from './policy.mjs';
 // Browser lane: Chromium pages over the Chrome DevTools Protocol (CDP).
 // A page is read as an accessibility outline whose element ids act inside the
@@ -2602,25 +2603,22 @@ export class BrowserLane {
     return { meta: { ok: true, action: 'element_info', channel: 'browser', tab: this.describeTab(tab), id: this.idFor(tab, node), line: await this.describeNode(tab, node), ...facts, ...(rootViewportBox ? { rootViewportBox } : {}) } };
   }
 
+  // При перекрытии запросов с clip Chromium может оставить поверхность вкладки
+  // в размере снимка, даже при scale=1. Обрезаем и масштабируем только готовый PNG.
   async screenshot(tab, maxWidth = 1600) {
     await this.reveal(tab);
     const indicator = this.showsIndicator(tab);
-    const [metrics, dpr] = await Promise.all([
-      this.send(tab, 'Page.getLayoutMetrics'),
-      this.send(tab, 'Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }),
-      indicator ? this.updateIndicator(tab, null, "globalThis.__dshStatus('capture');") : Promise.resolve(),
-    ]);
-    const view = metrics.cssVisualViewport ?? metrics.visualViewport;
-    const ratio = dpr.result.value || 1;
-    const cssScale = maxWidth ? Math.min(1, maxWidth / view.clientWidth) : 1;
-    const scale = cssScale / ratio;
-    // Always clipped to the visual viewport: without a clip the image also holds
-    // the scroll bars and no longer matches the page area or the stated size.
-    // DSH's pointer is hidden meanwhile: the image shows the page alone.
     try {
-      const data = await this.capture(tab, { format: 'png', clip: { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale } });
-      const png = Buffer.from(data, 'base64');
-      return { base64: data, mimeType: 'image/png', cssScale, width: png.readUInt32BE(16), height: png.readUInt32BE(20), note: 'Viewport of the tab, captured inside the browser; coordinates are page pixels, not screen coordinates.' };
+      const [metrics, dpr] = await Promise.all([
+        this.send(tab, 'Page.getLayoutMetrics'),
+        this.send(tab, 'Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }),
+        indicator ? this.updateIndicator(tab, null, "globalThis.__dshStatus('capture');") : Promise.resolve(),
+      ]);
+      const view = metrics.cssVisualViewport ?? metrics.visualViewport;
+      const cssScale = maxWidth ? Math.min(1, maxWidth / view.clientWidth) : 1;
+      const data = await this.capture(tab, { format: 'png' });
+      const png = viewportPng(data, view, dpr.result.value || 1, cssScale);
+      return { ...png, mimeType: 'image/png', cssScale, note: 'Viewport of the tab; divide image coordinates by cssScale for CSS viewport coordinates, not screen coordinates.' };
     } finally { if (indicator) await this.updateIndicator(tab, null, "globalThis.__dshStatus('captured');"); }
   }
 

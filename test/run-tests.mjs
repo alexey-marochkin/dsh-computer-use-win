@@ -22,6 +22,7 @@ const suites = [
   ['precompiled-native',process.execPath,['test/precompiled-native.mjs']],
   ['browser-private-transport',process.execPath,['test/browser-private-transport.mjs']],
   ['browser-frames',process.execPath,['test/browser-frames.mjs']],
+  ['browser-screenshot',process.execPath,['test/browser-screenshot.mjs']],
   ['browser-observation',process.execPath,['test/browser-observation.mjs']],
   ['settings-schema',process.execPath,['test/settings-schema.mjs']],
   ['backend-ready',process.execPath,['test/backend-ready.mjs']],

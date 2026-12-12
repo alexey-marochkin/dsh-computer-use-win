@@ -83,7 +83,9 @@ const idOf = (page, pattern) => {
 try {
   await client.init();
   const listed = (await client.request('tools/list')).tools;
-  assert.equal(listed.length, TOOL_NAMES.length, 'The browser lane adds no tool');
+  // В изолированном headless-сервере нет защищённого ввода пароля.
+  const expected = TOOL_NAMES.filter(name => name !== 'fill_saved_password').map(name => prefix + name);
+  assert.deepEqual(listed.map(tool => tool.name).sort(), expected.sort(), 'The browser lane adds no tool');
   for (const tool of ['snapshot', 'accessibility_tree', 'find', 'type_text', 'keypress', 'scroll', 'screenshot', 'wait_for', 'activate_window', 'close_window'])
     assert.ok(listed.find(item => item.name === prefix + tool).inputSchema.properties.browserTab, `${tool} accepts browserTab`);
   const before = foreground();
