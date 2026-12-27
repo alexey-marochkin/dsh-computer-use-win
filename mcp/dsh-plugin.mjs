@@ -152,7 +152,22 @@ export function bridgeConfig(config = {}, runtime = {}) {
     failOnStartupError: config.failOnStartupError ?? false
   };
 }
+// Проверяет доступность Host API-ручек DSH и публикует статус в глобальный реестр __DEVOS_API_HEALTH__.
+function reportCuaWinApiHealth(ctx) {
+  const handles = [
+    { id: 'tools', kind: 'critical', ok: Boolean(ctx?.tools) },
+    { id: 'ctx.effect', kind: 'critical', ok: typeof ctx?.effect === 'function' },
+    { id: 'ctx.plugin', kind: 'critical', ok: typeof ctx?.plugin === 'function' },
+  ];
+  const missing = handles.filter(h => !h.ok).map(h => h.id);
+  const store = globalThis.__DEVOS_API_HEALTH__ || (globalThis.__DEVOS_API_HEALTH__ = Object.create(null));
+  store['@devos-dsh/dsh-computer-use-win'] = {
+    ...(store['@devos-dsh/dsh-computer-use-win'] || {}),
+    host: { version: '0.6.4', ok: missing.length === 0, handles, missing, degraded: [], checkedAt: Date.now() },
+  };
+}
 export async function apply(ctx, config) {
+  reportCuaWinApiHealth(ctx);
   const bridge = await import('@deepseek-ai/dsh-mcp-client');
   const root = mkdtempSync(path.join(os.tmpdir(), `${CONTROL_PREFIX}${process.pid}-`));
   // Without the pipe the directory falls back to the PID rule; never block loading.
